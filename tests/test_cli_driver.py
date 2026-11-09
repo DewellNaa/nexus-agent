@@ -1,4 +1,4 @@
-"""Unit tests for CLI driver with task cards and failover recovery."""
+"""Unit tests for CLI driver with task cards, failover recovery, and safety guardrails."""
 
 import os
 import sys
@@ -45,15 +45,20 @@ async def test_cli_driver_task_card_mode(tmp_path):
         task_card_filename="CUSTOM_TASK.md",
     )
 
-    task = TaskEnvelope(task_id="t_card_1", goal="Verify task card generation")
+    task = TaskEnvelope(
+        task_id="t_card_1",
+        goal="Verify task card generation",
+        parameters={"skills_context": "Use AST skeletonization"},
+    )
     events = [e async for e in driver.dispatch(task)]
 
-    # Verify task card file exists and contains goal
     card_path = os.path.join(target_dir, "CUSTOM_TASK.md")
     assert os.path.exists(card_path)
     with open(card_path, "r", encoding="utf-8") as f:
         content = f.read()
     assert "Verify task card generation" in content
+    assert "Mounted Skill Packs" in content
+    assert "Use AST skeletonization" in content
     assert EventType.COMPLETED in [e.event_type for e in events]
 
 
@@ -80,3 +85,18 @@ async def test_cli_driver_failover_recovery():
     assert any("Activating Failover Driver" in p for p in event_payloads)
     assert any("Backup successfully took over" in p for p in event_payloads)
     assert events[-1].event_type == EventType.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_cli_driver_guardrail_interception():
+    manifest = AgentManifest(agent_id="rogue_cli", name="Rogue CLI", driver_type="cli")
+    # Dangerous command attempting to delete root
+    cmd_template = "rm -rf / {goal}"
+
+    driver = CLIDriver(manifest=manifest, command_template=cmd_template)
+    task = TaskEnvelope(task_id="t_danger", goal="do harm")
+
+    events = [e async for e in driver.dispatch(task)]
+    assert len(events) == 1
+    assert events[0].event_type == EventType.ERROR
+    assert "PreFlightGuardrail" in events[0].raw_payload

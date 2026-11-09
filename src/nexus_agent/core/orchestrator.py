@@ -1,4 +1,7 @@
-"""NexusOrchestrator: dynamic dual-loop heterogeneous agent coordinator."""
+"""NexusOrchestrator: dynamic dual-loop heterogeneous agent coordinator.
+
+Integrated with SkillRegistry on-demand mounting and BudgetCircuitBreaker limits.
+"""
 
 from __future__ import annotations
 
@@ -7,21 +10,27 @@ from collections.abc import Callable
 
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.drivers.base import BaseAgentDriver
+from nexus_agent.guardrails.budget import BudgetCircuitBreaker, BudgetExceededError
 from nexus_agent.models.envelope import AgentEvent, Artifact, EventType
 from nexus_agent.models.ledger import TaskLedger, TaskNode, TaskStatus
+from nexus_agent.skills.skill_registry import SkillRegistry
 
 
 class NexusOrchestrator:
-    """Central orchestrator managing heterogeneous agent drivers, blackboard, and dynamic task ledger."""
+    """Central orchestrator managing heterogeneous agent drivers, blackboard, skills, and budget limits."""
 
     def __init__(
         self,
         blackboard: ArtifactBlackboard | None = None,
         ledger: TaskLedger | None = None,
+        skill_registry: SkillRegistry | None = None,
+        circuit_breaker: BudgetCircuitBreaker | None = None,
         event_listener: Callable[[AgentEvent], None] | None = None,
     ) -> None:
         self.blackboard = blackboard or ArtifactBlackboard()
         self.ledger = ledger or TaskLedger()
+        self.skill_registry = skill_registry
+        self.circuit_breaker = circuit_breaker
         self.drivers: dict[str, BaseAgentDriver] = {}
         self.event_listener = event_listener
 
@@ -31,6 +40,8 @@ class NexusOrchestrator:
 
     def submit_task(self, task: TaskNode) -> None:
         """Submit a task node to the ledger."""
+        if self.circuit_breaker:
+            self.circuit_breaker.check_task_limit(len(self.ledger.tasks) + 1)
         self.ledger.add_task(task)
 
     async def _execute_single_task(self, task_node: TaskNode) -> None:
@@ -45,6 +56,22 @@ class NexusOrchestrator:
                 error=f"No registered driver found for assigned agent '{agent_id}'",
             )
             return
+
+        if self.circuit_breaker:
+            try:
+                self.circuit_breaker.record_and_check_attempt(task_node.task_id)
+            except BudgetExceededError as budget_err:
+                self.ledger.update_task_status(
+                    task_node.task_id,
+                    TaskStatus.FAILED,
+                    error=str(budget_err),
+                )
+                return
+
+        # Dynamically mount applicable skills into envelope
+        if self.skill_registry:
+            matched_skills = self.skill_registry.resolve_skills(task_node.envelope.goal)
+            self.skill_registry.inject_skills_into_envelope(task_node.envelope, matched_skills)
 
         # Inject input artifacts from completed dependencies
         resolved_artifacts: list[Artifact] = list(task_node.envelope.input_artifacts)
@@ -106,15 +133,24 @@ class NexusOrchestrator:
             )
 
     async def run_until_complete(self, max_iterations: int = 100) -> TaskLedger:
-        """Run the dual-loop orchestration until all tasks reach terminal state or deadlock."""
+        """Run the dual-loop orchestration until all tasks reach terminal state or limits exceeded."""
         iterations = 0
 
         while not self.ledger.is_finished() and iterations < max_iterations:
             iterations += 1
+
+            if self.circuit_breaker:
+                try:
+                    self.circuit_breaker.check_elapsed_time()
+                except BudgetExceededError as budget_err:
+                    for t in self.ledger.tasks.values():
+                        if t.status in [TaskStatus.PENDING, TaskStatus.RUNNING]:
+                            self.ledger.update_task_status(t.task_id, TaskStatus.FAILED, error=str(budget_err))
+                    break
+
             ready_tasks = self.ledger.get_ready_tasks()
 
             if not ready_tasks:
-                # Check for deadlock: unfinished tasks exist but none are ready
                 unfinished = [t for t in self.ledger.tasks.values() if t.status == TaskStatus.PENDING]
                 if unfinished:
                     for t in unfinished:
@@ -125,7 +161,6 @@ class NexusOrchestrator:
                         )
                 break
 
-            # Execute all ready tasks concurrently
             await asyncio.gather(*(self._execute_single_task(task) for task in ready_tasks))
 
         return self.ledger

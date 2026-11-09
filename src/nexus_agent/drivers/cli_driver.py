@@ -1,6 +1,6 @@
 """CLI and Process driver for terminal-based agents (e.g. ZCode, Claude Code, Aider).
 
-Enhanced with Headless Task Card decoupling and Failover Recovery from agentic-oss-forge.
+Enhanced with Headless Task Card decoupling, Failover Recovery, PreFlightGuardrail, and Dynamic Skills.
 """
 
 from __future__ import annotations
@@ -10,11 +10,12 @@ import os
 from collections.abc import AsyncIterator
 
 from nexus_agent.drivers.base import BaseAgentDriver
+from nexus_agent.guardrails.safety import PreFlightScanner, SecurityViolationError
 from nexus_agent.models.envelope import AgentEvent, AgentManifest, EventType, TaskEnvelope
 
 
 class CLIDriver(BaseAgentDriver):
-    """Driver for executing headless CLI-based agents via subshells with Task Card & Failover."""
+    """Driver for executing headless CLI-based agents via subshells with Task Card, Skills & Guardrails."""
 
     def __init__(
         self,
@@ -25,6 +26,7 @@ class CLIDriver(BaseAgentDriver):
         task_card_mode: bool = False,
         task_card_filename: str = "TASK_CARD.md",
         fallback_driver: BaseAgentDriver | None = None,
+        scanner: PreFlightScanner | None = None,
     ) -> None:
         super().__init__(manifest)
         self.command_template = command_template
@@ -33,19 +35,27 @@ class CLIDriver(BaseAgentDriver):
         self.task_card_mode = task_card_mode
         self.task_card_filename = task_card_filename
         self.fallback_driver = fallback_driver
+        self.scanner = scanner or PreFlightScanner()
         self._active_processes: dict[str, asyncio.subprocess.Process] = {}
 
     def _generate_task_card(self, task: TaskEnvelope, target_dir: str) -> str:
-        """Generate a decoupled Markdown task card to prevent CLI escaping bugs."""
+        """Generate a decoupled Markdown task card with dynamic skill packs."""
         card_path = os.path.join(target_dir, self.task_card_filename)
         inputs_summary = "\n".join([f"- **{a.name}** ({a.artifact_type}): `{a.uri}`" for a in task.input_artifacts]) or "None"
         output_summary = "\n".join([f"- **{k}**: `{v}`" for k, v in task.output_contract.items()]) or "None"
+
+        skills_section = ""
+        if "skills_context" in task.parameters:
+            skills_section = f"\n## 📦 Mounted Skill Packs\n{task.parameters['skills_context']}\n"
+
+        params_filtered = {k: v for k, v in task.parameters.items() if k not in ["skills_context", "active_skills"]}
+        params_summary = "\n".join([f"- {k}: {v}" for k, v in params_filtered.items()])
 
         content = f"""# 📋 Task Card: {task.task_id}
 
 ## 🎯 Goal
 {task.goal}
-
+{skills_section}
 ## 📥 Input Artifacts
 {inputs_summary}
 
@@ -54,7 +64,7 @@ class CLIDriver(BaseAgentDriver):
 
 ## ⚙️ Parameters & Constraints
 - Timeout: {task.timeout_seconds}s
-{chr(10).join([f"- {k}: {v}" for k, v in task.parameters.items()])}
+{params_summary}
 """
         with open(card_path, "w", encoding="utf-8") as f:
             f.write(content)
@@ -71,18 +81,30 @@ class CLIDriver(BaseAgentDriver):
         )
 
     async def dispatch(self, task: TaskEnvelope) -> AsyncIterator[AgentEvent]:
-        """Execute the CLI agent process and yield streaming output events with failover."""
+        """Execute the CLI agent process and yield streaming output events with guardrails and failover."""
         target_dir = self.working_dir or os.getcwd()
+
+        cmd = self._render_command(task)
+
+        # Pre-flight safety check
+        try:
+            self.scanner.scan_command(cmd)
+        except SecurityViolationError as sec_err:
+            yield AgentEvent(
+                task_id=task.task_id,
+                event_type=EventType.ERROR,
+                raw_payload=str(sec_err),
+            )
+            return
 
         if self.task_card_mode:
             card_path = self._generate_task_card(task, target_dir)
             yield AgentEvent(
                 task_id=task.task_id,
                 event_type=EventType.PROGRESS,
-                raw_payload=f"Generated headless task card at: {card_path}",
+                raw_payload=f"Generated headless task card with mounted skills at: {card_path}",
             )
 
-        cmd = self._render_command(task)
         yield AgentEvent(
             task_id=task.task_id,
             event_type=EventType.PROGRESS,
@@ -109,7 +131,6 @@ class CLIDriver(BaseAgentDriver):
                     break
                 decoded = line.decode("utf-8", errors="replace").rstrip()
                 if decoded:
-                    # Detect common quota or auth business errors in output
                     if any(err in decoded for err in ["[1113]", "余额不足", "rate_limit_error", "quota_exceeded"]):
                         fail_reason = f"Quota/Provider business error detected: {decoded}"
                     yield AgentEvent(
@@ -141,7 +162,7 @@ class CLIDriver(BaseAgentDriver):
             has_failed = True
             fail_reason = f"Execution failed: {e!s}"
 
-        # Failover Recovery Mechanism (from agentic-oss-forge protocol)
+        # Failover Recovery Mechanism
         if has_failed:
             if self.fallback_driver:
                 yield AgentEvent(
