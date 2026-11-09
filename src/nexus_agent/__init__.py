@@ -1,9 +1,10 @@
 """NexusAgent: The Universal Heterogeneous Agent OS."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.core.orchestrator import NexusOrchestrator
+from nexus_agent.core.planner import NLPlanner
 from nexus_agent.drivers.base import BaseAgentDriver
 from nexus_agent.drivers.cli_driver import CLIDriver
 from nexus_agent.drivers.http_driver import HTTPDriver
@@ -28,6 +29,7 @@ __all__ = [
     "EventType",
     "FactRecord",
     "HTTPDriver",
+    "NLPlanner",
     "NexusOrchestrator",
     "TaskEnvelope",
     "TaskLedger",

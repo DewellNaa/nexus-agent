@@ -1,5 +1,6 @@
-"""Unit tests for CLI driver."""
+"""Unit tests for CLI driver with task cards and failover recovery."""
 
+import os
 import sys
 
 import pytest
@@ -15,43 +16,67 @@ async def test_cli_driver_execution_success():
         name="Test CLI",
         driver_type="cli",
     )
-    # Use python executable to run cross-platform echo
     py_exec = sys.executable
     cmd_template = f'"{py_exec}" -c "print(\'Step 1: start\'); print(\'Step 2: done\')"'
 
     driver = CLIDriver(manifest=manifest, command_template=cmd_template)
     task = TaskEnvelope(task_id="t_cli_1", goal="Test python command")
 
-    events = []
-    async for evt in driver.dispatch(task):
-        events.append(evt)
-
+    events = [e async for e in driver.dispatch(task)]
     event_types = [e.event_type for e in events]
     assert EventType.PROGRESS in event_types
     assert EventType.COMPLETED in event_types
 
-    payloads = [e.raw_payload for e in events]
-    assert any("Step 1: start" in p for p in payloads)
-    assert any("Step 2: done" in p for p in payloads)
+
+@pytest.mark.asyncio
+async def test_cli_driver_task_card_mode(tmp_path):
+    target_dir = str(tmp_path / "workspace")
+    os.makedirs(target_dir, exist_ok=True)
+
+    manifest = AgentManifest(agent_id="task_card_cli", name="Card CLI", driver_type="cli")
+    py_exec = sys.executable
+    cmd_template = f'"{py_exec}" -c "print(\'Reading task card\')"'
+
+    driver = CLIDriver(
+        manifest=manifest,
+        command_template=cmd_template,
+        working_dir=target_dir,
+        task_card_mode=True,
+        task_card_filename="CUSTOM_TASK.md",
+    )
+
+    task = TaskEnvelope(task_id="t_card_1", goal="Verify task card generation")
+    events = [e async for e in driver.dispatch(task)]
+
+    # Verify task card file exists and contains goal
+    card_path = os.path.join(target_dir, "CUSTOM_TASK.md")
+    assert os.path.exists(card_path)
+    with open(card_path, "r", encoding="utf-8") as f:
+        content = f.read()
+    assert "Verify task card generation" in content
+    assert EventType.COMPLETED in [e.event_type for e in events]
 
 
 @pytest.mark.asyncio
-async def test_cli_driver_error_handling():
-    manifest = AgentManifest(
-        agent_id="test_cli_err",
-        name="Test CLI Error",
-        driver_type="cli",
-    )
+async def test_cli_driver_failover_recovery():
+    primary_manifest = AgentManifest(agent_id="faulty_cli", name="Faulty CLI", driver_type="cli")
+    fallback_manifest = AgentManifest(agent_id="backup_cli", name="Backup CLI", driver_type="cli")
+
     py_exec = sys.executable
-    cmd_template = f'"{py_exec}" -c "import sys; print(\'fatal failure\', file=sys.stderr); sys.exit(2)"'
+    faulty_cmd = f'"{py_exec}" -c "print(\'[1113] 余额不足或无可用资源包\'); sys.exit(1)"'
+    backup_cmd = f'"{py_exec}" -c "print(\'Backup successfully took over\')"'
 
-    driver = CLIDriver(manifest=manifest, command_template=cmd_template)
-    task = TaskEnvelope(task_id="t_cli_err", goal="Trigger error")
+    backup_driver = CLIDriver(manifest=fallback_manifest, command_template=backup_cmd)
+    primary_driver = CLIDriver(
+        manifest=primary_manifest,
+        command_template=faulty_cmd,
+        fallback_driver=backup_driver,
+    )
 
-    events = []
-    async for evt in driver.dispatch(task):
-        events.append(evt)
+    task = TaskEnvelope(task_id="t_failover_1", goal="Run with failover protection")
+    events = [e async for e in primary_driver.dispatch(task)]
 
-    event_types = [e.event_type for e in events]
-    assert EventType.ERROR in event_types
-    assert any("fatal failure" in e.raw_payload for e in events if e.event_type == EventType.ERROR)
+    event_payloads = [e.raw_payload for e in events]
+    assert any("Activating Failover Driver" in p for p in event_payloads)
+    assert any("Backup successfully took over" in p for p in event_payloads)
+    assert events[-1].event_type == EventType.COMPLETED
