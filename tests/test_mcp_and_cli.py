@@ -134,3 +134,47 @@ def test_cli_run_with_approval_and_resume(tmp_path):
     ledger = TaskLedger.load_from_db(db_file, "cli_sess")
     assert ledger.tasks["task_1"].status == TaskStatus.COMPLETED
     assert ledger.verify_audit_chain()[0] is True
+
+
+def test_mcp_stdio_subprocess_from_neutral_cwd(tmp_path):
+    """Verify `python -m nexus_agent.cli mcp` speaks clean stdio JSON-RPC from outside the repo."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "nexus_doctor", "arguments": {}},
+        },
+    ]
+    payload = "\n".join(json.dumps(item) for item in requests) + "\n"
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "nexus_agent.cli", "mcp"],
+        cwd=str(tmp_path),
+        input=payload,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    assert len(lines) == 3
+
+    init_resp, list_resp, doc_resp = (json.loads(line) for line in lines)
+    assert init_resp["result"]["serverInfo"]["name"] == "nexus-agent"
+    assert init_resp["result"]["protocolVersion"] == "2024-11-05"
+
+    tool_names = {tool["name"] for tool in list_resp["result"]["tools"]}
+    assert {"nexus_doctor", "nexus_plan", "nexus_verify_audit", "nexus_run_cli_task"} <= tool_names
+
+    assert doc_resp["result"]["isError"] is False
+    doctor_data = json.loads(doc_resp["result"]["content"][0]["text"])
+    assert "agents" in doctor_data
+    assert isinstance(doctor_data["agents"], list)

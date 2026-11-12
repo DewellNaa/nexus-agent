@@ -56,3 +56,17 @@ uv run nexus-agent mcp
 uv run ruff check .
 uv run pytest -v
 ```
+
+---
+
+## 🧩 Antigravity 两层混合编排接入（Option C）
+
+仓库提供完整的 Antigravity 原生工具 + NexusAgent 混合协同接入包与避坑指南（保留浏览器、生图与原生 IDE 能力，将外部桌面 CLI、Git Worktree 并发隔离与长程审计链交由 NexusAgent）：
+
+- **落地指南**：[docs/antigravity-hybrid-integration.md](docs/antigravity-hybrid-integration.md)
+- **标准模板**：[integrations/antigravity/mcp_config.example.json](integrations/antigravity/mcp_config.example.json) 与 [integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md](integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md)
+- **中立目录 Stdio 冒烟验收**：
+
+```bash
+python integrations/antigravity/verify_mcp_stdio.py --mcp-config ~/.gemini/config/mcp_config.json
+```
