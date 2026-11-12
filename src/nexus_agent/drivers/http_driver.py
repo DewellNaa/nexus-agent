@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -42,7 +43,12 @@ class HTTPDriver(BaseAgentDriver):
             raw_payload=f"Posting task to {self.endpoint_url}",
         )
 
-        client = self._custom_client or httpx.AsyncClient(timeout=self.timeout)
+        hostname = (urlparse(self.endpoint_url).hostname or "").lower()
+        is_loopback = hostname in {"127.0.0.1", "localhost", "::1"}
+        client = self._custom_client or httpx.AsyncClient(
+            timeout=self.timeout,
+            trust_env=not is_loopback,
+        )
         try:
             payload: dict[str, Any] = {
                 "task_id": task.task_id,
