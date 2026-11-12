@@ -1,6 +1,6 @@
 """NexusAgent: The Universal Heterogeneous Agent OS."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.core.orchestrator import NexusOrchestrator
@@ -26,7 +26,14 @@ from nexus_agent.models.envelope import (
     EventType,
     TaskEnvelope,
 )
-from nexus_agent.models.ledger import FactRecord, TaskLedger, TaskNode, TaskStatus
+from nexus_agent.models.ledger import (
+    CheckpointEntry,
+    FactRecord,
+    TaskLedger,
+    TaskNode,
+    TaskStatus,
+)
+from nexus_agent.sandbox.worktree import GitWorktreeSandbox, MergeGateResult
 from nexus_agent.skills.skill_model import SkillDefinition
 from nexus_agent.skills.skill_registry import SkillRegistry
 
@@ -39,9 +46,12 @@ __all__ = [
     "BudgetCircuitBreaker",
     "BudgetExceededError",
     "CLIDriver",
+    "CheckpointEntry",
     "EventType",
     "FactRecord",
+    "GitWorktreeSandbox",
     "HTTPDriver",
+    "MergeGateResult",
     "NLPlanner",
     "NexusOrchestrator",
     "PreFlightScanner",

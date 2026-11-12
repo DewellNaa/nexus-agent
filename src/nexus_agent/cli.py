@@ -3,14 +3,29 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import shutil
 import sqlite3
 import sys
+import uuid
 
 from nexus_agent import __version__
+from nexus_agent.core.blackboard import ArtifactBlackboard
+from nexus_agent.core.orchestrator import NexusOrchestrator
 from nexus_agent.core.planner import NLPlanner
-from nexus_agent.models.envelope import AgentManifest
+from nexus_agent.drivers.base import BaseAgentDriver
+from nexus_agent.drivers.cli_driver import CLIDriver
+from nexus_agent.drivers.presets import (
+    create_autoclaw_driver,
+    create_hermes_driver,
+    create_qoder_driver,
+    create_workbuddy_driver,
+    create_zcode_driver,
+)
+from nexus_agent.models.envelope import AgentEvent, AgentManifest, TaskEnvelope
+from nexus_agent.models.ledger import TaskLedger, TaskNode, TaskStatus
+from nexus_agent.sandbox.worktree import GitWorktreeSandbox
 
 KNOWN_CLI_PROBES: tuple[tuple[str, str], ...] = (
     ("zcode", "Zhipu ZCode CLI"),
@@ -49,6 +64,165 @@ def discover_local_agents(extra_bin_dirs: list[str] | None = None) -> list[dict[
     return results
 
 
+def build_driver_preset(
+    preset: str,
+    agent_id: str | None = None,
+    executable: str | None = None,
+    command_template: str | None = None,
+    working_dir: str | None = None,
+    artifact_dir: str | None = None,
+    fallback_driver: BaseAgentDriver | None = None,
+) -> CLIDriver:
+    """Construct a configured CLIDriver from a desktop preset name or custom command template."""
+    target_id = agent_id or preset
+    factories = {
+        "zcode": create_zcode_driver,
+        "workbuddy": create_workbuddy_driver,
+        "qoder": create_qoder_driver,
+        "autoclaw": create_autoclaw_driver,
+        "hermes": create_hermes_driver,
+    }
+    if preset in factories:
+        driver = factories[preset](
+            agent_id=target_id,
+            executable=executable,
+            working_dir=working_dir,
+            fallback_driver=fallback_driver,
+        )
+        driver.artifact_dir = artifact_dir
+        return driver
+
+    if preset == "custom":
+        if not command_template:
+            raise ValueError("'command_template' is required when preset='custom'")
+        return CLIDriver(
+            manifest=AgentManifest(agent_id=target_id, name="Custom CLI", driver_type="cli"),
+            command_template=command_template,
+            working_dir=working_dir,
+            fallback_driver=fallback_driver,
+            artifact_dir=artifact_dir,
+        )
+
+    raise ValueError(f"Unsupported agent preset: '{preset}'")
+
+
+def _print_event(event: AgentEvent) -> None:
+    print(f"[{event.task_id}][{event.event_type.value}] {event.raw_payload}")
+
+
+async def _cmd_run(args: argparse.Namespace) -> int:
+    fallback = (
+        build_driver_preset(
+            preset=args.fallback,
+            agent_id=f"{args.fallback}_fallback",
+            working_dir=args.working_dir,
+            artifact_dir=args.artifact_dir,
+        )
+        if args.fallback
+        else None
+    )
+    driver = build_driver_preset(
+        preset=args.agent,
+        agent_id=args.agent,
+        executable=args.exe,
+        command_template=args.cmd,
+        working_dir=args.working_dir,
+        artifact_dir=args.artifact_dir,
+        fallback_driver=fallback,
+    )
+
+    sandbox = GitWorktreeSandbox(repo_dir=args.working_dir) if args.worktree else None
+    ledger_id = args.ledger_id or f"run_{str(uuid.uuid4())[:8]}"
+    ledger = TaskLedger(ledger_id=ledger_id, db_path=args.db)
+    orch = NexusOrchestrator(
+        blackboard=ArtifactBlackboard(storage_dir=args.artifact_dir),
+        ledger=ledger,
+        event_listener=_print_event,
+        worktree_sandbox=sandbox,
+    )
+    orch.register_driver(driver)
+
+    task_id = "task_1"
+    orch.submit_task(
+        TaskNode(
+            task_id=task_id,
+            assigned_agent_id=driver.agent_id,
+            envelope=TaskEnvelope(
+                task_id=task_id,
+                goal=args.objective,
+                timeout_seconds=args.timeout,
+            ),
+            max_retries=args.retries,
+            requires_approval=args.require_approval,
+            approval_prompt=f"Approve execution of '{args.agent}' on goal: {args.objective}" if args.require_approval else None,
+            use_worktree=args.worktree,
+            gate_commands=args.gate or [],
+        )
+    )
+
+    final_ledger = await orch.run_until_complete()
+    valid_chain, audit_detail = final_ledger.verify_audit_chain()
+    print(f"\nLedger ID: {final_ledger.ledger_id}")
+    print(f"Audit Chain: {'OK' if valid_chain else 'FAILED'} ({audit_detail})")
+
+    if final_ledger.has_waiting_approvals():
+        print("Status: PAUSED waiting for human approval.")
+        if args.db:
+            print(f"Resume with: nexus-agent resume --db {args.db} --ledger-id {final_ledger.ledger_id} --approve {task_id}")
+        return 2
+
+    node = final_ledger.tasks[task_id]
+    print(f"Final Task Status: {node.status.value}")
+    if node.error_message:
+        print(f"Error: {node.error_message}")
+    return 0 if node.status == TaskStatus.COMPLETED else 1
+
+
+async def _cmd_resume(args: argparse.Namespace) -> int:
+    ledger = TaskLedger.load_from_db(args.db, args.ledger_id)
+    valid_chain, audit_detail = ledger.verify_audit_chain()
+    print(f"Loaded Ledger: {ledger.ledger_id} ({len(ledger.tasks)} tasks)")
+    print(f"Audit Chain: {'OK' if valid_chain else 'FAILED'} ({audit_detail})")
+    if not valid_chain:
+        return 1
+
+    if args.approve:
+        ledger.resume_task(args.approve, approved=True, comment=args.comment)
+        print(f"Approved task: {args.approve}")
+    elif args.reject:
+        ledger.resume_task(args.reject, approved=False, comment=args.comment)
+        print(f"Rejected task: {args.reject}")
+
+    if args.verify_only or ledger.is_finished():
+        for tid, node in ledger.tasks.items():
+            print(f"  - {tid} [{node.assigned_agent_id}]: {node.status.value}")
+        if args.verify_only:
+            return 0
+        return 0 if all(t.status == TaskStatus.COMPLETED for t in ledger.tasks.values()) else 1
+
+    driver = build_driver_preset(
+        preset=args.agent,
+        agent_id=args.agent_id or args.agent,
+        executable=args.exe,
+        command_template=args.cmd,
+        working_dir=args.working_dir,
+        artifact_dir=args.artifact_dir,
+    )
+    sandbox = GitWorktreeSandbox(repo_dir=args.working_dir) if args.worktree else None
+    orch = NexusOrchestrator(
+        blackboard=ArtifactBlackboard(storage_dir=args.artifact_dir),
+        ledger=ledger,
+        event_listener=_print_event,
+        worktree_sandbox=sandbox,
+    )
+    orch.register_driver(driver)
+
+    final_ledger = await orch.run_until_complete()
+    if final_ledger.has_waiting_approvals():
+        return 2
+    return 0 if all(t.status == TaskStatus.COMPLETED for t in final_ledger.tasks.values()) else 1
+
+
 def main() -> None:
     """CLI entry point for NexusAgent."""
     parser = argparse.ArgumentParser(
@@ -78,6 +252,52 @@ def main() -> None:
     # Command: plan
     plan_parser = subparsers.add_parser("plan", help="Compile a natural language objective into a task DAG")
     plan_parser.add_argument("objective", type=str, help="Natural language objective")
+
+    # Command: run
+    run_parser = subparsers.add_parser("run", help="Execute a goal through NexusOrchestrator")
+    run_parser.add_argument("objective", type=str, help="Task goal or prompt")
+    run_parser.add_argument(
+        "--agent",
+        choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes", "custom"],
+        default="hermes",
+        help="Agent driver preset or 'custom'",
+    )
+    run_parser.add_argument("--cmd", type=str, default=None, help="Command template when --agent=custom")
+    run_parser.add_argument("--exe", type=str, default=None, help="Explicit path to agent executable")
+    run_parser.add_argument(
+        "--fallback",
+        choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes"],
+        default=None,
+        help="Optional fallback preset if primary fails",
+    )
+    run_parser.add_argument("--working-dir", type=str, default=os.getcwd(), help="Target repository or working directory")
+    run_parser.add_argument("--artifact-dir", type=str, default=os.path.join(os.getcwd(), ".artifacts"))
+    run_parser.add_argument("--db", type=str, default=None, help="SQLite ledger file path for persistence & audit")
+    run_parser.add_argument("--ledger-id", type=str, default=None)
+    run_parser.add_argument("--timeout", type=int, default=180)
+    run_parser.add_argument("--retries", type=int, default=0)
+    run_parser.add_argument("--worktree", action="store_true", help="Isolate task inside a temporary Git worktree")
+    run_parser.add_argument("--gate", action="append", default=[], help="Merge gate verification command (repeatable)")
+    run_parser.add_argument("--require-approval", action="store_true", help="Pause in WAITING_APPROVAL before executing")
+
+    # Command: resume
+    resume_parser = subparsers.add_parser("resume", help="Verify audit chain, approve/reject HITL tasks, or resume SQLite ledger")
+    resume_parser.add_argument("--db", required=True, type=str, help="SQLite ledger database path")
+    resume_parser.add_argument("--ledger-id", required=True, type=str, help="Ledger session ID")
+    resume_parser.add_argument("--approve", type=str, default=None, help="Task ID to approve")
+    resume_parser.add_argument("--reject", type=str, default=None, help="Task ID to reject")
+    resume_parser.add_argument("--comment", type=str, default=None, help="Approval/rejection note")
+    resume_parser.add_argument("--verify-only", action="store_true", help="Only verify audit chain and show statuses")
+    resume_parser.add_argument("--agent", choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes", "custom"], default="custom")
+    resume_parser.add_argument("--agent-id", type=str, default=None)
+    resume_parser.add_argument("--cmd", type=str, default=None)
+    resume_parser.add_argument("--exe", type=str, default=None)
+    resume_parser.add_argument("--working-dir", type=str, default=os.getcwd())
+    resume_parser.add_argument("--artifact-dir", type=str, default=os.path.join(os.getcwd(), ".artifacts"))
+    resume_parser.add_argument("--worktree", action="store_true")
+
+    # Command: mcp
+    subparsers.add_parser("mcp", help="Run NexusAgent as an MCP stdio server (JSON-RPC 2.0)")
 
     args = parser.parse_args()
 
@@ -109,11 +329,23 @@ def main() -> None:
             print(f"  {marker} {item['name']:10s} ({item['label']}): {loc}")
         sys.exit(0)
 
+    if args.command == "run":
+        sys.exit(asyncio.run(_cmd_run(args)))
+
+    if args.command == "resume":
+        sys.exit(asyncio.run(_cmd_resume(args)))
+
+    if args.command == "mcp":
+        from nexus_agent.mcp_server import serve_stdio
+
+        asyncio.run(serve_stdio())
+        sys.exit(0)
+
     # Default: status
     print(f"NexusAgent Engine v{__version__}")
     print("Architecture: Black-Box Autonomy + Blackboard Bus + Universal Driver Matrix")
-    print("Durable Persistence: SQLite-backed checkpoint resumption & crash recovery")
-    print("Available Drivers: CLIDriver (TaskCard, NDJSON & Failover), HTTPDriver, WorkspaceDriver, Win32SilentDriver")
+    print("Safety & Governance: SHA-256 Hash-Chained Audit Trail + HITL Approval + Git Worktree Sandbox")
+    print("Ecosystem: Native Stdio MCP Server (`nexus-agent mcp`) & Direct Runner (`nexus-agent run`)")
     sys.exit(0)
 
 

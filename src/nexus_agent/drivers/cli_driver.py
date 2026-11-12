@@ -335,7 +335,7 @@ class CLIDriver(BaseAgentDriver):
 
     async def dispatch(self, task: TaskEnvelope) -> AsyncIterator[AgentEvent]:
         """Execute the CLI agent process and yield streaming output events with guardrails and failover."""
-        target_dir = self.working_dir or os.getcwd()
+        target_dir = str(task.parameters.get("working_dir") or self.working_dir or os.getcwd())
 
         cmd = self._render_command(task)
 
@@ -379,7 +379,7 @@ class CLIDriver(BaseAgentDriver):
                 stdin=asyncio.subprocess.PIPE if self.prompt_via_stdin else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=self.working_dir,
+                cwd=target_dir,
                 env=self._build_env(),
             )
             self._active_processes[task.task_id] = proc

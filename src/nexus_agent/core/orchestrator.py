@@ -6,19 +6,21 @@ Integrated with SkillRegistry on-demand mounting and BudgetCircuitBreaker limits
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.drivers.base import BaseAgentDriver
 from nexus_agent.guardrails.budget import BudgetCircuitBreaker, BudgetExceededError
 from nexus_agent.models.envelope import AgentEvent, Artifact, EventType
 from nexus_agent.models.ledger import TaskLedger, TaskNode, TaskStatus
+from nexus_agent.sandbox.worktree import GitWorktreeSandbox
 from nexus_agent.skills.skill_registry import SkillRegistry
 
 
 class NexusOrchestrator:
-    """Central orchestrator managing heterogeneous agent drivers, blackboard, skills, and budget limits."""
+    """Central orchestrator managing heterogeneous agent drivers, blackboard, skills, sandboxes, and HITL."""
 
     def __init__(
         self,
@@ -27,6 +29,10 @@ class NexusOrchestrator:
         skill_registry: SkillRegistry | None = None,
         circuit_breaker: BudgetCircuitBreaker | None = None,
         event_listener: Callable[[AgentEvent], None] | None = None,
+        worktree_sandbox: GitWorktreeSandbox | None = None,
+        on_task_completed: (
+            Callable[[TaskNode, TaskLedger], list[TaskNode] | Awaitable[list[TaskNode]]] | None
+        ) = None,
     ) -> None:
         self.blackboard = blackboard or ArtifactBlackboard()
         self.ledger = ledger or TaskLedger()
@@ -34,6 +40,8 @@ class NexusOrchestrator:
         self.circuit_breaker = circuit_breaker
         self.drivers: dict[str, BaseAgentDriver] = {}
         self.event_listener = event_listener
+        self.worktree_sandbox = worktree_sandbox
+        self.on_task_completed = on_task_completed
 
     def register_driver(self, driver: BaseAgentDriver) -> None:
         """Register an agent driver to the orchestrator."""
@@ -44,6 +52,25 @@ class NexusOrchestrator:
         if self.circuit_breaker:
             self.circuit_breaker.check_task_limit(len(self.ledger.tasks) + 1)
         self.ledger.add_task(task)
+
+    def approve_and_resume(
+        self,
+        task_id: str,
+        approved: bool = True,
+        comment: str | None = None,
+    ) -> TaskNode:
+        """Record a human approval decision on a paused task before resuming execution."""
+        node = self.ledger.resume_task(task_id=task_id, approved=approved, comment=comment)
+        decision_word = "APPROVED" if approved else "REJECTED"
+        self._emit_event(
+            AgentEvent(
+                task_id=task_id,
+                event_type=EventType.PROGRESS,
+                raw_payload=f"Human approval decision: {decision_word}" + (f" ({comment})" if comment else ""),
+                metadata={"approval_decision": node.approval_decision},
+            )
+        )
+        return node
 
     def _emit_event(self, event: AgentEvent) -> None:
         """Safely forward event to registered listener if present."""
@@ -77,6 +104,26 @@ class NexusOrchestrator:
             error=error_msg,
         )
 
+    async def _run_dynamic_expansion(self, completed_node: TaskNode) -> None:
+        """Invoke runtime DAG expansion hook if configured (UFO3 dynamic constellation pattern)."""
+        if not self.on_task_completed:
+            return
+        result = self.on_task_completed(completed_node, self.ledger)
+        new_nodes = await result if inspect.isawaitable(result) else result
+        if not new_nodes:
+            return
+        added_ids: list[str] = []
+        for new_node in new_nodes:
+            self.submit_task(new_node)
+            added_ids.append(new_node.task_id)
+        self._emit_event(
+            AgentEvent(
+                task_id=completed_node.task_id,
+                event_type=EventType.PROGRESS,
+                raw_payload=f"Dynamically expanded DAG with {len(added_ids)} follow-up tasks: {', '.join(added_ids)}",
+            )
+        )
+
     async def _execute_single_task(self, task_node: TaskNode) -> None:
         """Execute a single task node via its assigned driver and update state."""
         agent_id = task_node.assigned_agent_id
@@ -87,6 +134,20 @@ class NexusOrchestrator:
                 task_node.task_id,
                 TaskStatus.FAILED,
                 error=f"No registered driver found for assigned agent '{agent_id}'",
+            )
+            return
+
+        # HITL interruption point (LangGraph interrupt pattern)
+        if task_node.requires_approval and task_node.approval_decision is None:
+            prompt_text = task_node.approval_prompt or f"Approval required before running '{task_node.task_id}': {task_node.envelope.goal}"
+            self.ledger.update_task_status(task_node.task_id, TaskStatus.WAITING_APPROVAL)
+            self._emit_event(
+                AgentEvent(
+                    task_id=task_node.task_id,
+                    event_type=EventType.PROGRESS,
+                    raw_payload=prompt_text,
+                    metadata={"approval_required": True, "approval_prompt": prompt_text},
+                )
             )
             return
 
@@ -130,6 +191,27 @@ class NexusOrchestrator:
                         resolved_artifacts.append(art)
         task_node.envelope.input_artifacts = resolved_artifacts
 
+        use_wt = bool(
+            self.worktree_sandbox
+            and (task_node.use_worktree or task_node.envelope.parameters.get("use_worktree"))
+        )
+        prev_working_dir = task_node.envelope.parameters.get("working_dir")
+        wt_path: str | None = None
+        if use_wt and self.worktree_sandbox:
+            try:
+                wt_path = await self.worktree_sandbox.prepare(task_node.task_id)
+                task_node.envelope.parameters["working_dir"] = wt_path
+                self._emit_event(
+                    AgentEvent(
+                        task_id=task_node.task_id,
+                        event_type=EventType.PROGRESS,
+                        raw_payload=f"Prepared isolated git worktree at: {wt_path}",
+                    )
+                )
+            except Exception as wt_err:
+                self._handle_task_failure(task_node, f"Worktree sandbox preparation failed: {wt_err!s}")
+                return
+
         self.ledger.update_task_status(task_node.task_id, TaskStatus.RUNNING)
 
         produced_artifacts: list[Artifact] = []
@@ -154,6 +236,33 @@ class NexusOrchestrator:
                     last_error = event.raw_payload
 
             if has_completed and not last_error:
+                if use_wt and self.worktree_sandbox:
+                    gate_cmds = task_node.gate_commands or task_node.envelope.parameters.get("gate_commands")
+                    merge_res = await self.worktree_sandbox.merge_back(
+                        task_node.task_id,
+                        verify_commands=gate_cmds,
+                    )
+                    self._emit_event(
+                        AgentEvent(
+                            task_id=task_node.task_id,
+                            event_type=EventType.PROGRESS,
+                            raw_payload=merge_res.summary,
+                            metadata={"merge_gate": merge_res.model_dump()},
+                        )
+                    )
+                    if not merge_res.gate_passed or not merge_res.merged:
+                        self._handle_task_failure(
+                            task_node,
+                            merge_res.summary,
+                            artifacts=produced_artifacts,
+                        )
+                        return
+                    if merge_res.commit_sha:
+                        self.ledger.record_fact(
+                            content=f"Merged isolated branch '{merge_res.branch}' at {merge_res.commit_sha[:8]}",
+                            source_agent=agent_id,
+                        )
+
                 self.ledger.update_task_status(
                     task_node.task_id,
                     TaskStatus.COMPLETED,
@@ -163,6 +272,7 @@ class NexusOrchestrator:
                     content=f"Task '{task_node.task_id}' finished successfully with {len(produced_artifacts)} artifacts",
                     source_agent=agent_id,
                 )
+                await self._run_dynamic_expansion(task_node)
             else:
                 self._handle_task_failure(
                     task_node,
@@ -176,9 +286,32 @@ class NexusOrchestrator:
                 f"Driver unhandled exception: {e!s}",
                 artifacts=produced_artifacts,
             )
+        finally:
+            if wt_path and self.worktree_sandbox:
+                if prev_working_dir is not None:
+                    task_node.envelope.parameters["working_dir"] = prev_working_dir
+                else:
+                    task_node.envelope.parameters.pop("working_dir", None)
+                await self.worktree_sandbox.cleanup(task_node.task_id)
+
+    def _depends_on_waiting_approval(self, task: TaskNode, visited: set[str] | None = None) -> bool:
+        """Return True if any transitive dependency is intentionally paused at WAITING_APPROVAL."""
+        seen = visited if visited is not None else set()
+        if task.task_id in seen:
+            return False
+        seen.add(task.task_id)
+        for dep_id in task.dependencies:
+            dep_task = self.ledger.tasks.get(dep_id)
+            if not dep_task:
+                continue
+            if dep_task.status == TaskStatus.WAITING_APPROVAL:
+                return True
+            if dep_task.status == TaskStatus.PENDING and self._depends_on_waiting_approval(dep_task, seen):
+                return True
+        return False
 
     def _fail_blocked_or_deadlocked_tasks(self) -> None:
-        """Cascade upstream dependency failures first, then flag true cyclic deadlocks."""
+        """Cascade upstream dependency failures first, preserve paused branches, then flag cyclic deadlocks."""
         terminal_fail = {TaskStatus.FAILED, TaskStatus.CANCELLED}
         while True:
             progressed = False
@@ -202,6 +335,8 @@ class NexusOrchestrator:
                 break
 
         for task in self.ledger.tasks.values():
+            if task.status == TaskStatus.PENDING and self._depends_on_waiting_approval(task):
+                continue
             if task.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
                 self.ledger.update_task_status(
                     task.task_id,

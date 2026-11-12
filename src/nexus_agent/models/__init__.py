@@ -7,12 +7,19 @@ from nexus_agent.models.envelope import (
     EventType,
     TaskEnvelope,
 )
-from nexus_agent.models.ledger import FactRecord, TaskLedger, TaskNode, TaskStatus
+from nexus_agent.models.ledger import (
+    CheckpointEntry,
+    FactRecord,
+    TaskLedger,
+    TaskNode,
+    TaskStatus,
+)
 
 __all__ = [
     "AgentEvent",
     "AgentManifest",
     "Artifact",
+    "CheckpointEntry",
     "EventType",
     "FactRecord",
     "TaskEnvelope",

@@ -1,78 +1,58 @@
 # 🌐 NexusAgent: Universal Heterogeneous Agent OS
 
-> **核心哲学**：**黑盒自治（保原生能力） + 双环工件黑板（促协同） + 虚拟驱动矩阵（保兼容） + 动态技能与前置护栏（保质量与安全）**
+> **核心哲学**：**黑盒自治（保原生能力） + 双环工件黑板（促协同） + 虚拟驱动矩阵（保兼容） + 沙箱与审计护栏（保安全可溯）**
 
-NexusAgent 旨在打破各厂商与各框架 Agent 的数据孤岛，提供一套不侵入内部 Prompt 与执行循环、同时纳管终端 CLI、IDE 工作区、Windows 桌面客户端与 HTTP API Agent 的统一协同操作系统。
+NexusAgent 将 **LangGraph（人机审批/不可变快照）**、**微软 UFO³（运行时动态图扩展）**、**Bernstein（Git Worktree 隔离/合并闸门/加密审计链）** 与 **OpenClaw（Skills + MCP 标准生态）** 四类最佳实践融为一体，不侵入各家 Agent 内部 Prompt 与执行循环即可统筹终端 CLI、IDE、桌面窗口与 HTTP API Agent 协同完成复杂工程交付。
 
 ---
 
-## 🏛️ 核心架构体系
+## 🏛️ 核心能力矩阵（v0.6.0）
 
-1. **统一模型与持久账本 (`nexus_agent.models`)**
-   - `TaskEnvelope`: 结构化任务目标、上游工件指针、输出契约、超时与参数隔离（绝不拼接冗长聊天历史）。
-   - `Artifact`: 结构化交付物，自带 SHA-256 哈希并在上下游交接时自动核验完整性。
-   - `TaskLedger`: 支持依赖拓扑调度与 SQLite 原子落盘；崩溃重启加载（`load_from_db`）时自动将中断的 `RUNNING` 任务恢复为 `PENDING` 断点续跑。
+1. **防篡改持久账本与 HITL 审批 (`nexus_agent.models`)**
+   - `TaskEnvelope` / `Artifact`（SHA-256 校验）/ `TaskLedger`（SQLite 原子持久化）。
+   - **崩溃恢复**：`TaskLedger.load_from_db()` 自动重排队意外中断的 `RUNNING` 任务。
+   - **人机卡点 (`WAITING_APPROVAL`)**：`TaskNode(requires_approval=True)` 挂起等待人工 `resume_task()` / `nexus-agent resume --approve` 放行，下游任务自动等待不误判死锁。
+   - **SHA-256 哈希链式审计**：每次状态迁移落盘 `task_checkpoints` 链，`verify_audit_chain()` 可检验是否遭遇篡改。
 
-2. **虚拟驱动矩阵 (`nexus_agent.drivers`)**
-   - `CLIDriver`: 专为终端 Agent 打造的生产级进程驱动：
-     - 双协程队列并发排空 `stdout`/`stderr`（彻底规避 Windows 64KB 管道死锁）；
-     - 识别“假退出码 0 / 假 success”下的鉴权、登录与额度耗尽（如 Workbuddy、QoderCLI、`[1113]`、HTTP 429）；
-     - 兼容 Hermes 与 Claude Code / Workbuddy / Qoder `stream-json` (NDJSON) 流式事件、`assistant` 消息与 Token 统计提取；
-     - 安全 `stdin` 管道与无头任务卡（`TASK_CARD.md`）模式、超时 Windows 进程树级强杀（`taskkill /F /T`）、以及多级 `fallback_driver` 自动故障转移；
-     - 支持目标命令与 `TaskEnvelope.goal` 双重 `PreFlightScanner` 拦截。
-   - `presets`: 开箱即用桌面/CLI 驱动工厂（`create_zcode_driver`, `create_workbuddy_driver`, `create_qoder_driver`, `create_autoclaw_driver`, `create_hermes_driver`）。
-   - `HTTPDriver`: 适配云端及本地 Loopback 服务（对 `127.0.0.1` / `localhost` / `::1` 自动禁用系统代理干扰）。
-   - `WorkspaceDriver`: 基于工作区文件规范注入与产物文件监听适配 IDE Agent。
-   - `Win32SilentDriver`: 基于 Win32 消息投递的非劫持桌面控制（无 GUI 环境优雅降级）。
+2. **Git Worktree 沙箱与测试合并闸门 (`nexus_agent.sandbox`)**
+   - `GitWorktreeSandbox` 为每个 `use_worktree=True` 任务拉出独立 `git worktree` 与临时分支；
+   - 完成后先在隔离目录执行 `gate_commands`（如单测/Lint），**闸门全绿才串行 `--no-ff` 合入主分支**，失败或冲突则干净中止并清理，杜绝并发 Agent 互相踩代码。
 
-3. **动态技能与安全熔断 (`nexus_agent.skills`, `nexus_agent.guardrails`)**
-   - `SkillRegistry`: 按任务目标动态解析并挂载 `SKILL.md` 规范。
-   - `PreFlightScanner`: 毫秒级拦截高危破坏性命令。
-   - `BudgetCircuitBreaker`: 限制最大子任务数、单任务重试上限与总耗时。
+3. **虚拟驱动与桌面预设矩阵 (`nexus_agent.drivers`)**
+   - `CLIDriver`：双协程管道防死锁、假退出码 0 / 假 `success` JSON 鉴权额度拦截、Hermes & Claude 风格 NDJSON 流解析、`stdin` 安全透传、Windows `taskkill /F /T` 超时强杀、多级 `fallback_driver` 自动切换、任务级并发隔离 `working_dir`。
+   - `presets`：开箱即用预设 `create_zcode_driver`, `create_workbuddy_driver`, `create_qoder_driver`, `create_autoclaw_driver`, `create_hermes_driver`。
+   - `HTTPDriver`（Loopback 免代理干扰）、`WorkspaceDriver`、`Win32SilentDriver`。
 
-4. **规划与调度中枢 (`nexus_agent.core`)**
-   - `NLPlanner`: 自然语言目标到 DAG 账本编译（启发式与 LLM 双模式）。
-   - `NexusOrchestrator`: 并发拓扑调度、自动技能挂载、上游产物 SHA-256 核验、重试治理（`TaskNode.max_retries`）、链式上游失败穿透与真环路死锁识别。
+4. **动态 DAG 扩展、技能与安全护栏 (`nexus_agent.core`, `skills`, `guardrails`)**
+   - `NexusOrchestrator` 支持 `on_task_completed` 回调（按运行期新发现的 `FactRecord` / `Artifact` 动态追加并行子任务）、`TaskNode.max_retries` 自动重试、上游工件 SHA-256 核验与 `BudgetCircuitBreaker` 预算熔断。
+   - `PreFlightScanner` 同时校验渲染命令与 `task.goal` 文本。
+
+5. **CLI 直跑与原生 MCP Server (`nexus_agent.cli`, `nexus_agent.mcp_server`)**
+   - `nexus-agent doctor`：探测本机已安装终端 Agent。
+   - `nexus-agent run` / `nexus-agent resume`：终端直跑任务、Worktree 隔离、HITL 审批恢复与审计校验。
+   - `nexus-agent mcp`：标准 JSON-RPC 2.0 Stdio MCP Server，向 Claude / Cursor / Antigravity / OpenClaw 暴露 `nexus_doctor`, `nexus_plan`, `nexus_verify_audit`, `nexus_run_cli_task` 工具。
 
 ---
 
 ## 🚀 快速开始
 
 ```bash
-# 安装开发环境依赖
+# 安装依赖
 uv sync --extra dev
 
-# 检查本机已安装的终端 Agent 生态
+# 1. 探测本机已安装的桌面/终端 Agent
 uv run nexus-agent doctor
 
-# 查看代码质量与测试
+# 2. 使用隔离 Worktree + 测试闸门 + 人工卡点运行并落盘审计
+uv run nexus-agent run "Refactor auth module" --agent zcode --worktree --gate "uv run pytest -q" --db nexus.db --require-approval
+
+# 3. 人工审批放行并继续跑完工作流
+uv run nexus-agent resume --db nexus.db --ledger-id <ledger_id> --approve task_1 --agent zcode
+
+# 4. 作为 MCP Server 接入支持 MCP 的主控客户端
+uv run nexus-agent mcp
+
+# 5. 运行规范检查与全量测试
 uv run ruff check .
 uv run pytest -v
-```
-
-### 多级 Failover 与异构 DAG 示例
-
-```python
-from nexus_agent import (
-    ArtifactBlackboard,
-    NexusOrchestrator,
-    TaskEnvelope,
-    TaskLedger,
-    TaskNode,
-    create_hermes_driver,
-    create_workbuddy_driver,
-    create_zcode_driver,
-)
-
-hermes = create_hermes_driver()
-workbuddy = create_workbuddy_driver(fallback_driver=hermes)
-zcode = create_zcode_driver(working_dir="./repo")
-
-orch = NexusOrchestrator(
-    blackboard=ArtifactBlackboard("./artifacts"),
-    ledger=TaskLedger(db_path="./ledger.db"),
-)
-orch.register_driver(workbuddy)
-orch.register_driver(zcode)
-orch.submit_task(TaskNode(task_id="t1", assigned_agent_id="workbuddy", envelope=TaskEnvelope(task_id="t1", goal="Draft spec")))
 ```
