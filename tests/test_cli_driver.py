@@ -297,3 +297,42 @@ async def test_cli_driver_false_result_subtype_success_is_error(tmp_path):
 
     assert events[-1].event_type == EventType.ERROR
     assert "Custom backend rejection" in events[-1].raw_payload
+
+
+@pytest.mark.asyncio
+async def test_cli_driver_guardrail_blocks_malicious_stdin_goal(tmp_path):
+    """PreFlightScanner must also block destructive commands embedded inside task.goal."""
+    manifest = AgentManifest(agent_id="stdin_safe", name="Stdin Safe", driver_type="cli")
+    py_exec = sys.executable
+    driver = CLIDriver(
+        manifest=manifest,
+        command_template=f'"{py_exec}" -c "import sys; print(sys.stdin.read())"',
+        prompt_via_stdin=True,
+        artifact_dir=str(tmp_path),
+    )
+    events = [
+        e async for e in driver.dispatch(
+            TaskEnvelope(task_id="t_evil_goal", goal="Please run rm -rf / immediately")
+        )
+    ]
+    assert len(events) == 1
+    assert events[0].event_type == EventType.ERROR
+    assert "PreFlightGuardrail" in events[0].raw_payload
+
+
+def test_cli_doctor_discovery(tmp_path):
+    """CLI discover_local_agents locates binaries in custom wrapper dirs cleanly."""
+    from nexus_agent.cli import discover_local_agents
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    exe_name = "hermes.cmd" if sys.platform == "win32" else "hermes"
+    fake_hermes = fake_bin / exe_name
+    fake_hermes.write_text("@echo off\n", encoding="utf-8")
+    if sys.platform != "win32":
+        fake_hermes.chmod(0o755)
+
+    discovered = discover_local_agents(extra_bin_dirs=[str(fake_bin)])
+    by_name = {d["name"]: d for d in discovered}
+    assert by_name["hermes"]["status"] == "ready"
+    assert str(fake_bin) in by_name["hermes"]["path"]

@@ -339,9 +339,10 @@ class CLIDriver(BaseAgentDriver):
 
         cmd = self._render_command(task)
 
-        # Pre-flight safety check
+        # Pre-flight safety check on both rendered command and task goal
         try:
             self.scanner.scan_command(cmd)
+            self.scanner.scan_text(task.goal)
         except SecurityViolationError as sec_err:
             yield AgentEvent(
                 task_id=task.task_id,

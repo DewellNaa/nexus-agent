@@ -45,6 +45,8 @@ class TaskNode(BaseModel):
     status: TaskStatus = TaskStatus.PENDING
     result_artifacts: list[Artifact] = Field(default_factory=list)
     error_message: str | None = None
+    attempts: int = 0
+    max_retries: int = 0
 
 
 class TaskLedger(BaseModel):
@@ -64,7 +66,7 @@ class TaskLedger(BaseModel):
             self._init_sqlite_db()
 
     def _init_sqlite_db(self) -> None:
-        """Create sqlite tables for durable task logging."""
+        """Create sqlite tables for durable task logging (with additive column migration)."""
         if not self.db_path:
             return
         with sqlite3.connect(self.db_path) as conn:
@@ -78,9 +80,18 @@ class TaskLedger(BaseModel):
                     envelope_json TEXT,
                     result_artifacts_json TEXT,
                     error_message TEXT,
+                    attempts INTEGER DEFAULT 0,
+                    max_retries INTEGER DEFAULT 0,
                     updated_at REAL
                 )
             """)
+            existing_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "attempts" not in existing_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN attempts INTEGER DEFAULT 0")
+            if "max_retries" not in existing_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN max_retries INTEGER DEFAULT 0")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS facts (
                     fact_id TEXT PRIMARY KEY,
@@ -101,8 +112,9 @@ class TaskLedger(BaseModel):
                 """
                 INSERT OR REPLACE INTO tasks (
                     task_id, ledger_id, assigned_agent_id, dependencies,
-                    status, envelope_json, result_artifacts_json, error_message, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, envelope_json, result_artifacts_json, error_message,
+                    attempts, max_retries, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task.task_id,
@@ -113,6 +125,8 @@ class TaskLedger(BaseModel):
                     task.envelope.model_dump_json(),
                     json.dumps([a.model_dump() for a in task.result_artifacts]),
                     task.error_message,
+                    task.attempts,
+                    task.max_retries,
                     time.time(),
                 ),
             )
@@ -140,29 +154,64 @@ class TaskLedger(BaseModel):
             conn.commit()
 
     @classmethod
-    def load_from_db(cls, db_path: str, ledger_id: str) -> TaskLedger:
-        """Reconstruct a task ledger from SQLite database for crash resumption."""
+    def load_from_db(
+        cls,
+        db_path: str,
+        ledger_id: str,
+        recover_interrupted: bool = True,
+    ) -> TaskLedger:
+        """Reconstruct a task ledger from SQLite database for crash resumption.
+
+        When ``recover_interrupted`` is True, any tasks left in ``RUNNING`` state from an
+        unexpected crash are automatically requeued to ``PENDING`` so the orchestrator
+        can resume cleanly instead of hanging.
+        """
         ledger = cls(ledger_id=ledger_id, db_path=db_path)
+        interrupted_tasks: list[TaskNode] = []
         with sqlite3.connect(db_path) as conn:
             # Load tasks
             cursor = conn.execute(
-                "SELECT task_id, assigned_agent_id, dependencies, status, envelope_json, result_artifacts_json, error_message FROM tasks WHERE ledger_id = ?",
+                """
+                SELECT task_id, assigned_agent_id, dependencies, status, envelope_json,
+                       result_artifacts_json, error_message,
+                       COALESCE(attempts, 0), COALESCE(max_retries, 0)
+                FROM tasks WHERE ledger_id = ?
+                """,
                 (ledger_id,),
             )
             for row in cursor.fetchall():
-                t_id, agent_id, deps_json, status_str, env_json, arts_json, err = row
+                (
+                    t_id,
+                    agent_id,
+                    deps_json,
+                    status_str,
+                    env_json,
+                    arts_json,
+                    err,
+                    attempts,
+                    max_retries,
+                ) = row
                 envelope = TaskEnvelope.model_validate_json(env_json)
                 artifacts = [Artifact(**a) for a in json.loads(arts_json)] if arts_json else []
+                status = TaskStatus(status_str)
+                recovered = False
+                if recover_interrupted and status == TaskStatus.RUNNING:
+                    status = TaskStatus.PENDING
+                    recovered = True
                 node = TaskNode(
                     task_id=t_id,
                     assigned_agent_id=agent_id,
                     envelope=envelope,
                     dependencies=json.loads(deps_json),
-                    status=TaskStatus(status_str),
+                    status=status,
                     result_artifacts=artifacts,
                     error_message=err,
+                    attempts=int(attempts or 0),
+                    max_retries=int(max_retries or 0),
                 )
                 ledger.tasks[t_id] = node
+                if recovered:
+                    interrupted_tasks.append(node)
 
             # Load facts
             fact_cursor = conn.execute(
@@ -179,6 +228,9 @@ class TaskLedger(BaseModel):
                         timestamp=ts,
                     )
                 )
+
+        for node in interrupted_tasks:
+            ledger._persist_task(node)
 
         return ledger
 
@@ -225,6 +277,8 @@ class TaskLedger(BaseModel):
                 task.result_artifacts.extend(artifacts)
             if error:
                 task.error_message = error
+            elif status == TaskStatus.COMPLETED:
+                task.error_message = None
             self._persist_task(task)
 
     def is_finished(self) -> bool:

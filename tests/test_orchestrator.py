@@ -122,3 +122,126 @@ async def test_deadlock_detection():
     assert final_ledger.is_finished() is True
     assert final_ledger.tasks["task_a"].status == TaskStatus.FAILED
     assert "Deadlock detected" in (final_ledger.tasks["task_a"].error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_retry_then_succeed(tmp_path):
+    """TaskNode.max_retries automatically requeues transient failures and clears error upon recovery."""
+    from nexus_agent.guardrails.budget import BudgetCircuitBreaker
+
+    counter_file = tmp_path / "attempts.txt"
+    py_exec = sys.executable
+    flaky_script = (
+        f"from pathlib import Path; import sys; "
+        f"p = Path(r'{counter_file}'); "
+        f"n = int(p.read_text()) + 1 if p.exists() else 1; "
+        f"p.write_text(str(n)); "
+        f"print('Recovered!' if n >= 2 else 'Transient failure'); "
+        f"sys.exit(0 if n >= 2 else 1)"
+    )
+
+    orchestrator = NexusOrchestrator(
+        blackboard=ArtifactBlackboard(storage_dir=str(tmp_path / "arts")),
+        ledger=TaskLedger(ledger_id="retry_test", db_path=str(tmp_path / "retry.db")),
+        circuit_breaker=BudgetCircuitBreaker(max_retries_per_task=3),
+    )
+    orchestrator.register_driver(
+        CLIDriver(
+            manifest=AgentManifest(agent_id="flaky", name="Flaky", driver_type="cli"),
+            command_template=f'"{py_exec}" -c "{flaky_script}"',
+            artifact_dir=str(tmp_path / "arts"),
+        )
+    )
+    orchestrator.submit_task(
+        TaskNode(
+            task_id="t_retry",
+            assigned_agent_id="flaky",
+            envelope=TaskEnvelope(task_id="t_retry", goal="Run with retry"),
+            max_retries=2,
+        )
+    )
+
+    final_ledger = await orchestrator.run_until_complete()
+    node = final_ledger.tasks["t_retry"]
+    assert node.status == TaskStatus.COMPLETED
+    assert node.attempts == 2
+    assert node.error_message is None
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_upstream_failure_and_integrity_check(tmp_path):
+    """Distinguish upstream dependency failures from cyclic deadlocks and detect tampered artifacts."""
+    py_exec = sys.executable
+    orchestrator = NexusOrchestrator(
+        blackboard=ArtifactBlackboard(storage_dir=str(tmp_path / "arts")),
+        ledger=TaskLedger(ledger_id="upstream_fail_test"),
+    )
+    orchestrator.register_driver(
+        CLIDriver(
+            manifest=AgentManifest(agent_id="failer", name="Failer", driver_type="cli"),
+            command_template=f'"{py_exec}" -c "import sys; sys.exit(1)"',
+        )
+    )
+    orchestrator.register_driver(
+        CLIDriver(
+            manifest=AgentManifest(agent_id="downstream", name="Downstream", driver_type="cli"),
+            command_template=f'"{py_exec}" -c "print(\'ok\')"',
+        )
+    )
+
+    orchestrator.submit_task(
+        TaskNode(
+            task_id="t_root",
+            assigned_agent_id="failer",
+            envelope=TaskEnvelope(task_id="t_root", goal="Fail root"),
+        )
+    )
+    orchestrator.submit_task(
+        TaskNode(
+            task_id="t_child",
+            assigned_agent_id="downstream",
+            envelope=TaskEnvelope(task_id="t_child", goal="Child"),
+            dependencies=["t_root"],
+        )
+    )
+
+    final = await orchestrator.run_until_complete()
+    assert final.tasks["t_root"].status == TaskStatus.FAILED
+    assert final.tasks["t_child"].status == TaskStatus.FAILED
+    assert "Blocked by failed or missing upstream dependencies: t_root" in (
+        final.tasks["t_child"].error_message or ""
+    )
+
+    # Verify artifact tampering stops downstream task cleanly
+    bb = ArtifactBlackboard(storage_dir=str(tmp_path / "bb2"))
+    art = bb.save_text_artifact("payload.txt", "clean_data")
+    with open(art.uri, "w", encoding="utf-8") as f:
+        f.write("tampered_data")
+
+    orch2 = NexusOrchestrator(blackboard=bb, ledger=TaskLedger(ledger_id="tamper_test"))
+    orch2.register_driver(
+        CLIDriver(
+            manifest=AgentManifest(agent_id="consumer", name="Consumer", driver_type="cli"),
+            command_template=f'"{py_exec}" -c "print(\'should_not_run\')"',
+        )
+    )
+    orch2.ledger.add_task(
+        TaskNode(
+            task_id="t_up",
+            assigned_agent_id="consumer",
+            envelope=TaskEnvelope(task_id="t_up", goal="Done"),
+            status=TaskStatus.COMPLETED,
+            result_artifacts=[art],
+        )
+    )
+    orch2.submit_task(
+        TaskNode(
+            task_id="t_down",
+            assigned_agent_id="consumer",
+            envelope=TaskEnvelope(task_id="t_down", goal="Consume"),
+            dependencies=["t_up"],
+        )
+    )
+    final2 = await orch2.run_until_complete()
+    assert final2.tasks["t_down"].status == TaskStatus.FAILED
+    assert "Artifact integrity check failed" in (final2.tasks["t_down"].error_message or "")

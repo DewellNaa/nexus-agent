@@ -21,6 +21,8 @@ class PreFlightScanner:
         # Windows destructive deletion
         r"\bdel\b.*[cC]:\\",
         r"\brmdir\b.*[cC]:\\",
+        r"\brd\b\s+/s\b.*[cC]:\\",
+        r"\bRemove-Item\b.*-[rR]ecurse.*[cC]:\\",
         # Disk formatting
         r"\bformat\s+[a-zA-Z]:",
         r"\bmkfs\b",

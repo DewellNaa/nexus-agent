@@ -50,3 +50,23 @@ def test_sqlite_persistence_and_resumption(tmp_path):
     # Facts should be preserved
     assert len(resumed_ledger.facts) == 1
     assert resumed_ledger.facts[0].content == "Found endpoint /v1/users"
+
+
+def test_sqlite_crash_recovery_requeues_running_task(tmp_path):
+    """Tasks left in RUNNING state on crash must recover to PENDING upon reload."""
+    db_file = str(tmp_path / "crash_recovery.db")
+    ledger = TaskLedger(ledger_id="crash_session", db_path=db_file)
+    t1 = TaskNode(
+        task_id="t_crashed",
+        assigned_agent_id="worker",
+        envelope=TaskEnvelope(task_id="t_crashed", goal="Resume cleanly"),
+        max_retries=2,
+    )
+    ledger.add_task(t1)
+    ledger.update_task_status("t_crashed", TaskStatus.RUNNING)
+
+    resumed = TaskLedger.load_from_db(db_file, "crash_session")
+    assert resumed.tasks["t_crashed"].status == TaskStatus.PENDING
+    assert resumed.tasks["t_crashed"].max_retries == 2
+    ready = resumed.get_ready_tasks()
+    assert [t.task_id for t in ready] == ["t_crashed"]

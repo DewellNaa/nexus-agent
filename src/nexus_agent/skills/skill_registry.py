@@ -48,11 +48,11 @@ class SkillRegistry:
 
                 name_match = re.search(r"name:\s*(.+)", frontmatter)
                 if name_match:
-                    name = name_match.group(1).strip()
+                    name = name_match.group(1).strip().strip("\"'")
 
                 desc_match = re.search(r"description:\s*(.+)", frontmatter)
                 if desc_match:
-                    desc = desc_match.group(1).strip()
+                    desc = desc_match.group(1).strip().strip("\"'")
 
         skill = SkillDefinition(
             skill_id=name.lower().replace(" ", "_"),
@@ -85,8 +85,12 @@ class SkillRegistry:
         matched: list[SkillDefinition] = []
 
         for skill in self._skills.values():
-            # Check skill_id and triggers
-            if skill.skill_id in obj_lower or any(t in obj_lower for t in skill.triggers) or skill.name.lower() in obj_lower:
+            # Check skill_id and non-empty triggers
+            if (
+                skill.skill_id.lower() in obj_lower
+                or skill.name.lower() in obj_lower
+                or any(t.lower() in obj_lower for t in skill.triggers if t and t.strip())
+            ):
                 matched.append(skill)
 
         return matched

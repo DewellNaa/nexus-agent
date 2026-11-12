@@ -66,7 +66,8 @@ class WorkspaceDriver(BaseAgentDriver):
             return
 
         expected_path = os.path.join(self.workspace_dir, expected_file)
-        start_time = asyncio.get_event_loop().time()
+        loop = asyncio.get_running_loop()
+        start_time = loop.time()
         timeout = task.timeout_seconds
 
         while True:
@@ -99,7 +100,7 @@ class WorkspaceDriver(BaseAgentDriver):
                 )
                 return
 
-            if asyncio.get_event_loop().time() - start_time > timeout:
+            if loop.time() - start_time > timeout:
                 yield AgentEvent(
                     task_id=task.task_id,
                     event_type=EventType.ERROR,
