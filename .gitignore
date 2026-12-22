@@ -8,3 +8,11 @@ __pycache__/
 *.sqlite
 *.sqlite3
 .env
+
+# Runtime logs, scratch tasks & generated artifacts
+.artifacts/
+*.log
+AGY_TASK.md
+QODER_TASK.md
+ZCODE_TASK.md
+vibe_images/

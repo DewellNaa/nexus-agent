@@ -431,6 +431,31 @@ class TaskLedger(BaseModel):
         self._persist_fact(fact)
         return fact
 
+    def update_fact(self, fact_id: str, content: str) -> FactRecord:
+        """Update an existing shared fact in memory and SQLite."""
+        for fact in self.facts:
+            if fact.fact_id == fact_id:
+                fact.content = content
+                fact.timestamp = time.time()
+                self._persist_fact(fact)
+                return fact
+        raise KeyError(f"Fact '{fact_id}' not found")
+
+    def delete_fact(self, fact_id: str) -> bool:
+        """Remove a fact record from memory and SQLite."""
+        before = len(self.facts)
+        self.facts = [f for f in self.facts if f.fact_id != fact_id]
+        if len(self.facts) == before:
+            return False
+        if self.db_path:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "DELETE FROM facts WHERE fact_id = ? AND ledger_id = ?",
+                    (fact_id, self.ledger_id),
+                )
+                conn.commit()
+        return True
+
     def update_task_status(
         self,
         task_id: str,

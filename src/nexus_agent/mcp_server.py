@@ -80,7 +80,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {
                 "preset": {
                     "type": "string",
-                    "enum": ["zcode", "workbuddy", "qoder", "autoclaw", "hermes", "custom"],
+                    "enum": ["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini", "custom"],
                 },
                 "goal": {"type": "string"},
                 "command_template": {"type": "string"},
@@ -123,6 +123,7 @@ async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 AgentManifest(agent_id="autoclaw", name="AutoClaw Web", driver_type="http", capabilities=["scrape", "web"]),
                 AgentManifest(agent_id="zcode", name="ZCode Coder", driver_type="cli", capabilities=["code", "python"]),
                 AgentManifest(agent_id="workbuddy", name="Workbuddy Office", driver_type="cli", capabilities=["doc", "report"]),
+                AgentManifest(agent_id="agy", name="Google Antigravity", driver_type="cli", capabilities=["code", "browser", "design", "orchestrate"]),
             ]
         planner = NLPlanner(registered_agents=manifests)
         ledger = planner.plan(str(arguments["objective"]))

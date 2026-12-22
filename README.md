@@ -1,72 +1,110 @@
-# 🌐 NexusAgent: Universal Heterogeneous Agent OS
+# NexusAgent
 
-> **核心哲学**：**黑盒自治（保原生能力） + 双环工件黑板（促协同） + 虚拟驱动矩阵（保兼容） + 沙箱与审计护栏（保安全可溯）**
+**A lightweight, Windows-first, auditable multi-CLI agent orchestrator & native MCP server.**
 
-NexusAgent 将 **LangGraph（人机审批/不可变快照）**、**微软 UFO³（运行时动态图扩展）**、**Bernstein（Git Worktree 隔离/合并闸门/加密审计链）** 与 **OpenClaw（Skills + MCP 标准生态）** 四类最佳实践融为一体，不侵入各家 Agent 内部 Prompt 与执行循环即可统筹终端 CLI、IDE、桌面窗口与 HTTP API Agent 协同完成复杂工程交付。
+[中文文档](./README.zh-CN.md) · [MIT License](./LICENSE)
 
----
+> **Status**: Experimental / community-friendly personal engineering tool. Provided as-is under MIT — PRs and adapters for additional CLIs are welcome, though compatibility across fast-moving proprietary CLI versions is best-effort.
 
-## 🏛️ 核心能力矩阵（v0.6.0）
+![NexusAgent Mission Control dashboard](./docs/images/dashboard.png)
 
-1. **防篡改持久账本与 HITL 审批 (`nexus_agent.models`)**
-   - `TaskEnvelope` / `Artifact`（SHA-256 校验）/ `TaskLedger`（SQLite 原子持久化）。
-   - **崩溃恢复**：`TaskLedger.load_from_db()` 自动重排队意外中断的 `RUNNING` 任务。
-   - **人机卡点 (`WAITING_APPROVAL`)**：`TaskNode(requires_approval=True)` 挂起等待人工 `resume_task()` / `nexus-agent resume --approve` 放行，下游任务自动等待不误判死锁。
-   - **SHA-256 哈希链式审计**：每次状态迁移落盘 `task_checkpoints` 链，`verify_audit_chain()` 可检验是否遭遇篡改。
-
-2. **Git Worktree 沙箱与测试合并闸门 (`nexus_agent.sandbox`)**
-   - `GitWorktreeSandbox` 为每个 `use_worktree=True` 任务拉出独立 `git worktree` 与临时分支；
-   - 完成后先在隔离目录执行 `gate_commands`（如单测/Lint），**闸门全绿才串行 `--no-ff` 合入主分支**，失败或冲突则干净中止并清理，杜绝并发 Agent 互相踩代码。
-
-3. **虚拟驱动与桌面预设矩阵 (`nexus_agent.drivers`)**
-   - `CLIDriver`：双协程管道防死锁、假退出码 0 / 假 `success` JSON 鉴权额度拦截、Hermes & Claude 风格 NDJSON 流解析、`stdin` 安全透传、Windows `taskkill /F /T` 超时强杀、多级 `fallback_driver` 自动切换、任务级并发隔离 `working_dir`。
-   - `presets`：开箱即用预设 `create_zcode_driver`, `create_workbuddy_driver`, `create_qoder_driver`, `create_autoclaw_driver`, `create_hermes_driver`。
-   - `HTTPDriver`（Loopback 免代理干扰）、`WorkspaceDriver`、`Win32SilentDriver`。
-
-4. **动态 DAG 扩展、技能与安全护栏 (`nexus_agent.core`, `skills`, `guardrails`)**
-   - `NexusOrchestrator` 支持 `on_task_completed` 回调（按运行期新发现的 `FactRecord` / `Artifact` 动态追加并行子任务）、`TaskNode.max_retries` 自动重试、上游工件 SHA-256 核验与 `BudgetCircuitBreaker` 预算熔断。
-   - `PreFlightScanner` 同时校验渲染命令与 `task.goal` 文本。
-
-5. **CLI 直跑与原生 MCP Server (`nexus_agent.cli`, `nexus_agent.mcp_server`)**
-   - `nexus-agent doctor`：探测本机已安装终端 Agent。
-   - `nexus-agent run` / `nexus-agent resume`：终端直跑任务、Worktree 隔离、HITL 审批恢复与审计校验。
-   - `nexus-agent mcp`：标准 JSON-RPC 2.0 Stdio MCP Server，向 Claude / Cursor / Antigravity / OpenClaw 暴露 `nexus_doctor`, `nexus_plan`, `nexus_verify_audit`, `nexus_run_cli_task` 工具。
+Most multi-agent coding dashboards target macOS/`tmux` and focus exclusively on Claude Code or Codex. **NexusAgent** takes a minimal, zero-bloat approach (`pydantic` + `httpx` only) built to coordinate **mixed global and Chinese CLI agents on Windows (and cross-platform)** without invading any agent's native prompt loop.
 
 ---
 
-## 🚀 快速开始
+## Why NexusAgent?
+
+| Tool | Primary Focus | OS Strength | Built-in Domestic CLI Presets | Core Stack |
+| :--- | :--- | :--- | :--- | :--- |
+| **NexusAgent** | Lightweight orchestrator + audit ledger + MCP Server | **Windows-first** / Cross-platform | **Yes** (`ZCode`, `WorkBuddy/CodeBuddy`, `QoderCLI`, `QianWen`, `AutoClaw`, `Hermes`, plus `agy`, `opencode`, `gemini`) | Python (`pydantic`, `httpx`) |
+| **Orca / Emdash** | Desktop GUI workspaces, visual diffs & PR review | macOS / Windows / Linux | Bring-your-own manual wrapper | Desktop App (Node/TS/Rust) |
+| **Paperclip** | Autonomous AI org charts, roles & budgets | Cross-platform | Custom adapter package | Node.js + React |
+| **AWS Labs CAO** | Supervisor/worker CLI delegation | Linux / macOS (`tmux`) | Custom provider | Python + `tmux` |
+
+Use NexusAgent when you want:
+- **Zero-bloat install** with only two runtime dependencies (`pydantic`, `httpx`).
+- **Native Windows reliability**: dual-coroutine pipe pumping (no deadlock), `taskkill /F /T` timeout cleanup, loopback proxy bypass, and false-exit-0 / HTTP 429 quota interception with automatic `fallback_driver` failover.
+- **Git Worktree isolation + Merge Gate**: parallel agents work on isolated branches and only merge (`--no-ff`) after `gate_commands` pass.
+- **Tamper-evident durability**: SQLite atomic ledger, crash recovery (`RUNNING` re-queue), HITL approval gates (`WAITING_APPROVAL`), and SHA-256 hash-chained `task_checkpoints`.
+- **Standard MCP integration**: expose `nexus_doctor`, `nexus_plan`, `nexus_verify_audit`, and `nexus_run_cli_task` directly to any MCP host (Antigravity, Claude Desktop, Cursor, OpenClaw, etc.).
+
+---
+
+## Quick Start
 
 ```bash
-# 安装依赖
+# 1. Install dependencies (Python >= 3.10)
 uv sync --extra dev
 
-# 1. 探测本机已安装的桌面/终端 Agent
+# 2. Discover locally installed CLI agents on PATH
 uv run nexus-agent doctor
 
-# 2. 使用隔离 Worktree + 测试闸门 + 人工卡点运行并落盘审计
-uv run nexus-agent run "Refactor auth module" --agent zcode --worktree --gate "uv run pytest -q" --db nexus.db --require-approval
+# 3. Run a task in an isolated Git worktree with test gate, audit DB, and HITL approval
+uv run nexus-agent run "Refactor auth module" \
+  --agent zcode \
+  --worktree \
+  --gate "uv run pytest -q" \
+  --db nexus.db \
+  --require-approval
 
-# 3. 人工审批放行并继续跑完工作流
+# 4. Approve and resume
 uv run nexus-agent resume --db nexus.db --ledger-id <ledger_id> --approve task_1 --agent zcode
 
-# 4. 作为 MCP Server 接入支持 MCP 的主控客户端
+# 5. Start the built-in zero-dependency web dashboard (http://127.0.0.1:8765)
+uv run nexus-agent board --host 127.0.0.1 --port 8765 --db nexus_board.db
+
+# 6. Run as a stdio MCP Server
 uv run nexus-agent mcp
 
-# 5. 运行规范检查与全量测试
+# 7. Lint & test
 uv run ruff check .
 uv run pytest -v
 ```
 
+On Windows, you can also launch the web dashboard with `launch_board.bat` / `launch_board.ps1`.
+
 ---
 
-## 🧩 Antigravity 两层混合编排接入（Option C）
+## Core Architecture (`v0.6.0`)
 
-仓库提供完整的 Antigravity 原生工具 + NexusAgent 混合协同接入包与避坑指南（保留浏览器、生图与原生 IDE 能力，将外部桌面 CLI、Git Worktree 并发隔离与长程审计链交由 NexusAgent）：
+- **`nexus_agent.models`**: `TaskEnvelope`, SHA-256 `Artifact`, SQLite `TaskLedger`, crash recovery, HITL `WAITING_APPROVAL` pausing, and hash-chained `task_checkpoints` verification (`verify_audit_chain()`).
+- **`nexus_agent.sandbox`**: `GitWorktreeSandbox` for isolated worktrees/branches and serialized `--no-ff` merges gated by test/lint commands.
+- **`nexus_agent.drivers`**:
+  - `CLIDriver`: concurrent stdout/stderr pumping, NDJSON streaming parsers, safe `stdin` passthrough, Windows process-tree kill, false-exit-0 / 429 failover.
+  - `presets`: `create_zcode_driver`, `create_workbuddy_driver`, `create_qoder_driver`, `create_autoclaw_driver`, `create_hermes_driver`, `create_opencode_driver`, `create_qianwen_driver`.
+  - `HTTPDriver` (loopback proxy-free), `WorkspaceDriver`, `Win32SilentDriver`.
+- **`nexus_agent.core` / `skills` / `guardrails`**: runtime dynamic DAG expansion (`on_task_completed`), retries, upstream artifact SHA-256 checks, `BudgetCircuitBreaker`, and `PreFlightScanner`.
+- **`nexus_agent.dashboard` & `nexus_agent.ui`**: zero-dependency HTTP/SSE mission control board with shared blackboard (`facts`), model selectors, artifact previews, inline git diff review, schedules, webhooks, and terminal streaming.
+- **`nexus_agent.mcp_server`**: standard JSON-RPC 2.0 stdio MCP server (`nexus_doctor`, `nexus_plan`, `nexus_verify_audit`, `nexus_run_cli_task`).
 
-- **落地指南**：[docs/antigravity-hybrid-integration.md](docs/antigravity-hybrid-integration.md)
-- **标准模板**：[integrations/antigravity/mcp_config.example.json](integrations/antigravity/mcp_config.example.json) 与 [integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md](integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md)
-- **中立目录 Stdio 冒烟验收**：
+---
+
+## Optional Environment Variables
+
+| Variable | Purpose |
+| :--- | :--- |
+| `NEXUS_SKILL_DB_PATH` | Path to an optional read-only SQLite skill catalog (`skills_vault.db`) shown in the dashboard. |
+| `NEXUS_WORKSPACE_PRESETS` | Additional workspace preset paths separated by `os.pathsep` (`;` on Windows, `:` on POSIX). |
+| `NEXUS_ALLOWED_ARTIFACT_ROOTS` | Extra directories allowed for dashboard image artifact previews (`os.pathsep`-separated). |
+
+---
+
+## Host Integration Pack (Antigravity Option C)
+
+Templates and smoke-test tooling for pairing NexusAgent with Antigravity (keeping native browser/image tools while offloading external CLIs and worktree-isolated runs to NexusAgent):
+
+- Guide: [docs/antigravity-hybrid-integration.md](./docs/antigravity-hybrid-integration.md)
+- Templates: [integrations/antigravity/mcp_config.example.json](./integrations/antigravity/mcp_config.example.json) & [integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md](./integrations/antigravity/skills/nexus-agent-orchestrator/SKILL.md)
+- Neutral-cwd MCP verifier:
 
 ```bash
 python integrations/antigravity/verify_mcp_stdio.py --mcp-config ~/.gemini/config/mcp_config.json
 ```
+
+---
+
+## Contributing & License
+
+Contributions are welcome — especially updated CLI presets, real-binary checks in `nexus-agent doctor`, and cross-platform terminal improvements.
+
+Licensed under the [MIT License](./LICENSE).

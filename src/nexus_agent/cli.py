@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -17,8 +18,13 @@ from nexus_agent.core.planner import NLPlanner
 from nexus_agent.drivers.base import BaseAgentDriver
 from nexus_agent.drivers.cli_driver import CLIDriver
 from nexus_agent.drivers.presets import (
+    create_agy_driver,
+    create_autoclaw2_driver,
     create_autoclaw_driver,
+    create_gemini_driver,
     create_hermes_driver,
+    create_opencode_driver,
+    create_qianwen_driver,
     create_qoder_driver,
     create_workbuddy_driver,
     create_zcode_driver,
@@ -28,11 +34,15 @@ from nexus_agent.models.ledger import TaskLedger, TaskNode, TaskStatus
 from nexus_agent.sandbox.worktree import GitWorktreeSandbox
 
 KNOWN_CLI_PROBES: tuple[tuple[str, str], ...] = (
+    ("agy", "Google Antigravity CLI (agy)"),
     ("zcode", "Zhipu ZCode CLI"),
     ("codebuddy", "Tencent Workbuddy / CodeBuddy CLI"),
     ("qodercli", "Alibaba QoderCLI"),
     ("autoclaw", "Zhipu AutoClaw / OpenClaw"),
+    ("autoclaw2", "AutoClaw2 (Office Bridge)"),
     ("hermes", "Hermes Agent CLI"),
+    ("opencode", "OpenCode CLI"),
+    ("qianwen", "Alibaba QianWen CLI"),
     ("claude", "Anthropic Claude Code"),
     ("codex", "OpenAI Codex CLI"),
     ("gemini", "Google Gemini CLI"),
@@ -42,6 +52,9 @@ KNOWN_CLI_PROBES: tuple[tuple[str, str], ...] = (
 def discover_local_agents(extra_bin_dirs: list[str] | None = None) -> list[dict[str, str]]:
     """Discover installed local agent CLIs on PATH and common desktop wrapper directories."""
     search_dirs: list[str] = list(extra_bin_dirs or [])
+    gemini_home_bin = os.path.join(os.path.expanduser("~"), ".gemini", "bin")
+    if os.path.isdir(gemini_home_bin):
+        search_dirs.append(gemini_home_bin)
     hermes_home_bin = os.path.join(os.path.expanduser("~"), ".hermes", "bin")
     if os.path.isdir(hermes_home_bin):
         search_dirs.append(hermes_home_bin)
@@ -76,11 +89,16 @@ def build_driver_preset(
     """Construct a configured CLIDriver from a desktop preset name or custom command template."""
     target_id = agent_id or preset
     factories = {
+        "agy": create_agy_driver,
         "zcode": create_zcode_driver,
         "workbuddy": create_workbuddy_driver,
         "qoder": create_qoder_driver,
         "autoclaw": create_autoclaw_driver,
+        "autoclaw2": create_autoclaw2_driver,
         "hermes": create_hermes_driver,
+        "opencode": create_opencode_driver,
+        "qianwen": create_qianwen_driver,
+        "gemini": create_gemini_driver,
     }
     if preset in factories:
         driver = factories[preset](
@@ -258,7 +276,7 @@ def main() -> None:
     run_parser.add_argument("objective", type=str, help="Task goal or prompt")
     run_parser.add_argument(
         "--agent",
-        choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes", "custom"],
+        choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini", "custom"],
         default="hermes",
         help="Agent driver preset or 'custom'",
     )
@@ -266,7 +284,7 @@ def main() -> None:
     run_parser.add_argument("--exe", type=str, default=None, help="Explicit path to agent executable")
     run_parser.add_argument(
         "--fallback",
-        choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes"],
+        choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini"],
         default=None,
         help="Optional fallback preset if primary fails",
     )
@@ -288,13 +306,20 @@ def main() -> None:
     resume_parser.add_argument("--reject", type=str, default=None, help="Task ID to reject")
     resume_parser.add_argument("--comment", type=str, default=None, help="Approval/rejection note")
     resume_parser.add_argument("--verify-only", action="store_true", help="Only verify audit chain and show statuses")
-    resume_parser.add_argument("--agent", choices=["zcode", "workbuddy", "qoder", "autoclaw", "hermes", "custom"], default="custom")
+    resume_parser.add_argument("--agent", choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini", "custom"], default="custom")
     resume_parser.add_argument("--agent-id", type=str, default=None)
     resume_parser.add_argument("--cmd", type=str, default=None)
     resume_parser.add_argument("--exe", type=str, default=None)
     resume_parser.add_argument("--working-dir", type=str, default=os.getcwd())
     resume_parser.add_argument("--artifact-dir", type=str, default=os.path.join(os.getcwd(), ".artifacts"))
     resume_parser.add_argument("--worktree", action="store_true")
+
+    # Command: board
+    board_parser = subparsers.add_parser("board", help="Launch the NexusAgent Central Mission Control Web Dashboard")
+    board_parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (default 127.0.0.1)")
+    board_parser.add_argument("--port", type=int, default=8765, help="Bind port (default 8765)")
+    board_parser.add_argument("--db", type=str, default="nexus_board.db", help="SQLite ledger database path")
+    board_parser.add_argument("--working-dir", type=str, default=os.getcwd(), help="Default working directory for tasks")
 
     # Command: mcp
     subparsers.add_parser("mcp", help="Run NexusAgent as an MCP stdio server (JSON-RPC 2.0)")
@@ -334,6 +359,24 @@ def main() -> None:
 
     if args.command == "resume":
         sys.exit(asyncio.run(_cmd_resume(args)))
+
+    if args.command == "board":
+        from nexus_agent.dashboard import NexusBoardServer, NexusBoardState
+
+        async def _serve_board() -> None:
+            state = NexusBoardState(db_path=args.db, working_dir=args.working_dir)
+            server = NexusBoardServer(state=state, host=args.host, port=args.port)
+            await server.start()
+            print(f"NexusAgent Central Mission Control running at {server.base_url}", flush=True)
+            print(f"Working Dir: {state.working_dir} | DB: {args.db}", flush=True)
+            try:
+                await server.serve_forever()
+            finally:
+                await server.stop()
+
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(_serve_board())
+        sys.exit(0)
 
     if args.command == "mcp":
         from nexus_agent.mcp_server import serve_stdio

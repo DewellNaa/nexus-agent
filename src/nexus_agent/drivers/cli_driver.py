@@ -103,15 +103,21 @@ class CLIDriver(BaseAgentDriver):
         if "skills_context" in task.parameters:
             skills_section = f"\n## 📦 Mounted Skill Packs\n{task.parameters['skills_context']}\n"
 
+        sys_prompt = str(task.parameters.get("system_prompt") or "").strip()
+        sys_section = f"\n## 🎭 System Role / Instructions\n{sys_prompt}\n" if sys_prompt else ""
+
+        facts_ctx = str(task.parameters.get("facts_context") or "").strip()
+        facts_section = f"\n## 🧠 Shared Blackboard Facts\n{facts_ctx}\n" if facts_ctx else ""
+
         params_filtered = {
             k: v
             for k, v in task.parameters.items()
-            if k not in ["skills_context", "active_skills"]
+            if k not in ["skills_context", "active_skills", "system_prompt", "facts_context"]
         }
         params_summary = "\n".join([f"- {k}: {v}" for k, v in params_filtered.items()])
 
         content = f"""# 📋 Task Card: {task.task_id}
-
+{sys_section}{facts_section}
 ## 🎯 Goal
 {task.goal}
 {skills_section}
@@ -128,6 +134,26 @@ class CLIDriver(BaseAgentDriver):
         with open(card_path, "w", encoding="utf-8") as f:
             f.write(content)
         return card_path
+
+    @staticmethod
+    def _safe_cli_arg(value: Any) -> str:
+        """Sanitize dynamic CLI parameter values against shell metacharacters."""
+        return re.sub(r"[\"'`;|&$\r\n]", "", str(value or "")).strip()
+
+    @staticmethod
+    def _parse_dir_list(raw: Any) -> list[str]:
+        if isinstance(raw, str):
+            return [d.strip() for d in raw.split(",") if d.strip()]
+        if isinstance(raw, list):
+            return [str(d).strip() for d in raw if str(d).strip()]
+        return []
+
+    def _append_add_dirs(self, cmd: str, params: dict[str, Any]) -> str:
+        for folder in self._parse_dir_list(params.get("add_dirs")):
+            safe_dir = self._safe_cli_arg(folder)
+            if safe_dir:
+                cmd += f' --add-dir "{safe_dir}"'
+        return cmd
 
     def _render_command(self, task: TaskEnvelope) -> str:
         """Format the command template safely without tripping over literal braces in inline scripts."""
@@ -150,11 +176,165 @@ class CLIDriver(BaseAgentDriver):
                 return str(context[key])
             return match.group(0)
 
-        return re.sub(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", _replace, self.command_template)
+        cmd = re.sub(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", _replace, self.command_template)
+        params = task.parameters
+        cmd_lower = cmd.lower()
+
+        if self.agent_id == "agy" or "agy" in cmd_lower:
+            model = self._safe_cli_arg(params.get("model"))
+            if model and "--model" not in cmd:
+                cmd += f' --model "{model}"'
+            effort = self._safe_cli_arg(params.get("effort"))
+            if effort and "--effort" not in cmd:
+                cmd += f" --effort {effort}"
+            exec_mode = self._safe_cli_arg(params.get("agy_exec_mode"))
+            if exec_mode:
+                if "--mode auto" in cmd:
+                    cmd = cmd.replace("--mode auto", f"--mode {exec_mode}", 1)
+                elif "--mode" not in cmd:
+                    cmd += f" --mode {exec_mode}"
+            cmd = self._append_add_dirs(cmd, params)
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--conversation" not in cmd:
+                cmd += f' --conversation "{conv_id}"'
+            elif params.get("continue_last") and "--continue" not in cmd:
+                cmd += " --continue"
+
+        elif self.agent_id == "hermes" or "hermes" in cmd_lower:
+            model = self._safe_cli_arg(params.get("model"))
+            if model and " -m " not in cmd and "--model" not in cmd:
+                cmd += f' -m "{model}"'
+            effort = self._safe_cli_arg(params.get("effort"))
+            if effort and "--reasoning" not in cmd:
+                cmd += f" --reasoning {effort}"
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--resume" not in cmd:
+                cmd += f' --resume "{conv_id}"'
+            elif params.get("continue_last") and "--continue" not in cmd:
+                cmd += " --continue"
+            skills = params.get("mounted_skills")
+            if isinstance(skills, list):
+                for s_name in skills:
+                    safe_skill = self._safe_cli_arg(s_name)
+                    if safe_skill:
+                        cmd += f' -s "{safe_skill}"'
+            attachments = params.get("attachments")
+            if isinstance(attachments, list) and attachments:
+                safe_att = self._safe_cli_arg(attachments[0])
+                if safe_att and "--image" not in cmd:
+                    cmd += f' --image "{safe_att}"'
+            if params.get("yolo", True) and "--yolo" not in cmd:
+                cmd += " --yolo"
+
+        elif self.agent_id == "zcode" or "zcode" in cmd_lower:
+            zcode_mode = self._safe_cli_arg(params.get("zcode_mode"))
+            if zcode_mode and "--mode" not in cmd:
+                cmd += f" --mode {zcode_mode}"
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--resume" not in cmd:
+                cmd += f' --resume "{conv_id}"'
+            elif params.get("continue_last") and " -c" not in cmd and "--continue" not in cmd:
+                cmd += " -c"
+            attachments = params.get("attachments")
+            if isinstance(attachments, list):
+                for att in attachments:
+                    safe_att = self._safe_cli_arg(att)
+                    if safe_att:
+                        cmd += f' --attach "{safe_att}"'
+
+        elif self.agent_id == "workbuddy" or "codebuddy" in cmd_lower:
+            model = self._safe_cli_arg(params.get("model"))
+            if model and "--model" not in cmd:
+                cmd += f' --model "{model}"'
+            effort = self._safe_cli_arg(params.get("effort"))
+            if effort and "--effort" not in cmd:
+                cmd += f" --effort {effort}"
+            perm_mode = self._safe_cli_arg(params.get("permission_mode"))
+            if perm_mode:
+                if "--permission-mode bypassPermissions" in cmd:
+                    cmd = cmd.replace("--permission-mode bypassPermissions", f"--permission-mode {perm_mode}", 1)
+                elif "--permission-mode" not in cmd:
+                    cmd += f" --permission-mode {perm_mode}"
+            max_turns = params.get("max_turns")
+            if max_turns and str(max_turns).isdigit() and "--max-turns" not in cmd:
+                cmd += f" --max-turns {int(max_turns)}"
+            sys_prompt = self._safe_cli_arg(params.get("system_prompt"))
+            if sys_prompt and "--system-prompt" not in cmd:
+                cmd += f' --system-prompt "{sys_prompt}"'
+            cmd = self._append_add_dirs(cmd, params)
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--resume" not in cmd:
+                cmd += f' --resume "{conv_id}"'
+            elif params.get("continue_last") and " -c" not in cmd and "--continue" not in cmd:
+                cmd += " -c"
+
+        elif self.agent_id == "qoder" or "qodercli" in cmd_lower:
+            extra = ""
+            model = self._safe_cli_arg(params.get("model"))
+            if model and " -m " not in cmd and "--model" not in cmd:
+                extra += f' -m "{model}"'
+            effort = self._safe_cli_arg(params.get("effort"))
+            if effort and "--reasoning-effort" not in cmd:
+                extra += f" --reasoning-effort {effort}"
+            thinking = self._safe_cli_arg(params.get("thinking"))
+            if thinking and "--thinking" not in cmd:
+                extra += f" --thinking {thinking}"
+            perm_mode = self._safe_cli_arg(params.get("permission_mode"))
+            if perm_mode:
+                if "--permission-mode bypass_permissions" in cmd:
+                    cmd = cmd.replace("--permission-mode bypass_permissions", f"--permission-mode {perm_mode}", 1)
+                elif "--permission-mode" not in cmd:
+                    extra += f" --permission-mode {perm_mode}"
+            sys_prompt = self._safe_cli_arg(params.get("system_prompt"))
+            if sys_prompt and "--system-prompt" not in cmd:
+                extra += f' --system-prompt "{sys_prompt}"'
+            for folder in self._parse_dir_list(params.get("add_dirs")):
+                safe_dir = self._safe_cli_arg(folder)
+                if safe_dir:
+                    extra += f' --add-dir "{safe_dir}"'
+            attachments = params.get("attachments")
+            if isinstance(attachments, list):
+                for att in attachments:
+                    safe_att = self._safe_cli_arg(att)
+                    if safe_att:
+                        extra += f' --attachment "{safe_att}"'
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--resume" not in cmd and " -r " not in cmd:
+                extra += f' -r "{conv_id}"'
+            elif params.get("continue_last") and " -c" not in cmd and "--continue" not in cmd:
+                extra += " -c"
+            if extra:
+                marker = ' "Read and execute '
+                if marker in cmd:
+                    cmd = cmd.replace(marker, f"{extra}{marker}", 1)
+                else:
+                    cmd += extra
+
+        elif self.agent_id == "gemini" or "gemini" in cmd_lower:
+            model = self._safe_cli_arg(params.get("model"))
+            if model and " -m " not in cmd and "--model" not in cmd:
+                cmd += f' -m "{model}"'
+            gem_mode = self._safe_cli_arg(params.get("gemini_mode"))
+            if gem_mode == "yolo" and "--yolo" not in cmd and " -y" not in cmd:
+                cmd += " -y"
+            elif gem_mode == "sandbox" and "--sandbox" not in cmd and " -s" not in cmd:
+                cmd += " -s"
+            conv_id = self._safe_cli_arg(params.get("conversation_id"))
+            if conv_id and "--resume" not in cmd and " -r " not in cmd:
+                cmd += f' -r "{conv_id}"'
+
+        return cmd
 
     def _build_stdin_payload(self, task: TaskEnvelope) -> str:
-        """Build shell-safe stdin prompt including goal, mounted skills, and upstream artifacts."""
-        parts = [task.goal]
+        """Build shell-safe stdin prompt including goal, system role, mounted skills, and upstream artifacts."""
+        parts = []
+        sys_prompt = str(task.parameters.get("system_prompt") or "").strip()
+        if sys_prompt and self.agent_id not in ("workbuddy", "qoder"):
+            parts.append(f"[System Instructions]\n{sys_prompt}\n")
+        facts_ctx = str(task.parameters.get("facts_context") or "").strip()
+        if facts_ctx:
+            parts.append(f"[Shared Blackboard Facts]\n{facts_ctx}\n")
+        parts.append(task.goal)
         if "skills_context" in task.parameters:
             parts.append(f"\n[Mounted Skills]\n{task.parameters['skills_context']}")
         if task.input_artifacts:
@@ -241,6 +421,67 @@ class CLIDriver(BaseAgentDriver):
         if self.parse_stream_json and line.startswith("{"):
             try:
                 data = json.loads(line)
+                if isinstance(data, dict) and "event" in data and "type" not in data:
+                    ev_kind = str(data.get("event", "")).lower()
+                    if ev_kind == "init":
+                        init_obj = data.get("init") if isinstance(data.get("init"), dict) else {}
+                        conv_id = data.get("conversation_id", "")
+                        model_name = init_obj.get("model", "")
+                        return (
+                            AgentEvent(
+                                task_id=task_id,
+                                event_type=EventType.PROGRESS,
+                                raw_payload=f"Antigravity session initialized (model={model_name}, conv={conv_id})",
+                                metadata={"stream": stream_name, "json": data, "conversation_id": conv_id},
+                            ),
+                            data,
+                        )
+                    if ev_kind == "step_update":
+                        su = data.get("step_update") if isinstance(data.get("step_update"), dict) else {}
+                        step_type = str(su.get("step_type", "")).lower()
+                        text_delta = str(su.get("text_delta") or "")
+                        think_delta = str(su.get("thinking_delta") or "")
+                        if think_delta or step_type == "thinking":
+                            return (
+                                AgentEvent(
+                                    task_id=task_id,
+                                    event_type=EventType.THINKING,
+                                    raw_payload=think_delta or text_delta or line,
+                                    metadata={"stream": stream_name, "json": data},
+                                ),
+                                data,
+                            )
+                        if "tool" in step_type:
+                            return (
+                                AgentEvent(
+                                    task_id=task_id,
+                                    event_type=EventType.TOOL_CALL,
+                                    raw_payload=str(su.get("tool_name") or text_delta or f"Step: {step_type}"),
+                                    metadata={"stream": stream_name, "json": data},
+                                ),
+                                data,
+                            )
+                        return (
+                            AgentEvent(
+                                task_id=task_id,
+                                event_type=EventType.PROGRESS,
+                                raw_payload=text_delta or f"[{step_type}:{su.get('state', '')}]",
+                                metadata={"stream": stream_name, "json": data, "text_delta": text_delta},
+                            ),
+                            data,
+                        )
+                    if ev_kind == "result":
+                        res_obj = data.get("result") if isinstance(data.get("result"), dict) else {}
+                        resp_text = str(res_obj.get("response") or "")
+                        return (
+                            AgentEvent(
+                                task_id=task_id,
+                                event_type=EventType.PROGRESS,
+                                raw_payload=resp_text or f"Result status: {res_obj.get('status', 'DONE')}",
+                                metadata={"stream": stream_name, "json": data},
+                            ),
+                            data,
+                        )
                 if isinstance(data, dict) and "type" in data:
                     msg_type = str(data.get("type", "")).lower()
                     if msg_type == "thinking":
@@ -284,6 +525,19 @@ class CLIDriver(BaseAgentDriver):
                                 event_type=EventType.PROGRESS,
                                 raw_payload=str(data.get("message", data.get("error", line))),
                                 metadata={"stream": stream_name, "json": data, "is_error": True},
+                            ),
+                            data,
+                        )
+                    part_obj = data.get("part") if isinstance(data.get("part"), dict) else None
+                    if msg_type in ("text", "reasoning") and part_obj:
+                        part_text = str(part_obj.get("text") or "")
+                        ev_type = EventType.THINKING if msg_type == "reasoning" else EventType.PROGRESS
+                        return (
+                            AgentEvent(
+                                task_id=task_id,
+                                event_type=ev_type,
+                                raw_payload=part_text or line,
+                                metadata={"stream": stream_name, "json": data, "text": part_text},
                             ),
                             data,
                         )
@@ -376,11 +630,12 @@ class CLIDriver(BaseAgentDriver):
         try:
             proc = await asyncio.create_subprocess_shell(
                 cmd,
-                stdin=asyncio.subprocess.PIPE if self.prompt_via_stdin else None,
+                stdin=asyncio.subprocess.PIPE if self.prompt_via_stdin else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=target_dir,
                 env=self._build_env(),
+                limit=32 * 1024 * 1024,
             )
             self._active_processes[task.task_id] = proc
 
@@ -396,12 +651,17 @@ class CLIDriver(BaseAgentDriver):
                 if stream is None:
                     await queue.put((name, None))
                     return
-                while True:
-                    raw = await stream.readline()
-                    if not raw:
-                        break
-                    await queue.put((name, raw.decode("utf-8", errors="replace").rstrip()))
-                await queue.put((name, None))
+                try:
+                    while True:
+                        try:
+                            raw = await stream.readline()
+                        except (ValueError, asyncio.LimitOverrunError):
+                            raw = await stream.read(1024 * 1024)
+                        if not raw:
+                            break
+                        await queue.put((name, raw.decode("utf-8", errors="replace").rstrip()))
+                finally:
+                    await queue.put((name, None))
 
             pump_tasks = [
                 asyncio.create_task(_pump(proc.stdout, "stdout")),
@@ -433,6 +693,25 @@ class CLIDriver(BaseAgentDriver):
 
                 event, parsed_json = self._parse_line_to_event(task.task_id, stream_name, line)
                 if parsed_json:
+                    ev_kind = str(parsed_json.get("event", "")).lower()
+                    if ev_kind == "step_update":
+                        su = parsed_json.get("step_update") if isinstance(parsed_json.get("step_update"), dict) else {}
+                        td = str(su.get("text_delta") or "")
+                        if td and str(su.get("step_type", "")).lower() == "agent_response":
+                            structured_text_chunks.append(td)
+                    elif ev_kind == "result":
+                        res_obj = parsed_json.get("result") if isinstance(parsed_json.get("result"), dict) else {}
+                        status_str = str(res_obj.get("status", "SUCCESS")).upper()
+                        dur_s = res_obj.get("duration_seconds")
+                        result_meta = {
+                            "text": res_obj.get("response") or "",
+                            "usage": res_obj.get("usage"),
+                            "duration_ms": int(float(dur_s) * 1000) if dur_s is not None else None,
+                            "session_id": res_obj.get("conversation_id"),
+                        }
+                        if status_str not in ("SUCCESS", "OK", "DONE"):
+                            fail_reason = fail_reason or f"Antigravity result error ({status_str}): {res_obj.get('error') or res_obj.get('response') or line}"
+
                     msg_type = str(parsed_json.get("type", "")).lower()
                     if msg_type == "text":
                         structured_text_chunks.append(str(parsed_json.get("text", "")))

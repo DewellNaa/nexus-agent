@@ -251,7 +251,7 @@ def test_desktop_presets_construction():
     assert z.task_card_mode is True
     assert w.prompt_via_stdin is True and w.parse_stream_json is True
     assert q.task_card_mode is True and q.parse_stream_json is True
-    assert a.task_card_mode is True
+    assert a.task_card_mode is False and "{goal}" in a.command_template
     assert h.prompt_via_stdin is True and h.parse_stream_json is True
 
 

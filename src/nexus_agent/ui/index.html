@@ -1,0 +1,2264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexusAgent · 中央多 Agent 全能操控看板 V2</title>
+  <style>
+    :root {
+      --bg: #080d1a;
+      --panel: #0f172a;
+      --panel-2: #15203b;
+      --border: #223257;
+      --text: #e2e8f0;
+      --muted: #8fa1c4;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --agy: #60a5fa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #111d3a 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: rgba(15, 23, 42, 0.94);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      color: #06101f;
+      font-size: 15px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .brand small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+    .fleet-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .agent-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-family: var(--mono);
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .agent-pill:hover { border-color: var(--accent); }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+    .dot.ready { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, 0.65); }
+    .dot.missing { background: #475569; }
+
+    .sub-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 16px;
+      background: rgba(10, 16, 33, 0.9);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .workdir-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 280px;
+    }
+    .workdir-bar input { max-width: 340px; padding: 4px 8px; }
+    .workdir-bar select { max-width: 190px; padding: 4px 8px; }
+
+    .voice-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .voice-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .voice-btn.recording {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: var(--err);
+      color: #fecaca;
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.55); }
+      70% { box-shadow: 0 0 0 8px rgba(248, 113, 113, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .audit-badge {
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-family: var(--mono);
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: var(--ok);
+    }
+    .audit-badge.bad {
+      background: rgba(248, 113, 113, 0.15);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: var(--err);
+    }
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      transition: all 0.15s;
+    }
+    button:hover { border-color: var(--accent); background: #1c2a4d; }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #4f46e5);
+      border-color: #38bdf8;
+      color: #fff;
+    }
+    button.primary:hover { filter: brightness(1.1); }
+    button.ok {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(52, 211, 153, 0.5);
+      color: var(--ok);
+    }
+    button.danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: var(--err);
+    }
+    button.sm { padding: 3px 8px; font-size: 11px; }
+
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 365px 1fr 390px;
+      gap: 12px;
+      padding: 12px;
+      min-height: 0;
+    }
+    @media (max-width: 1360px) {
+      .workspace { grid-template-columns: 340px 1fr; }
+      .right-pane { grid-column: 1 / -1; min-height: 360px; }
+    }
+    @media (max-width: 900px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .panel-tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: rgba(21, 32, 59, 0.6);
+    }
+    .tab-btn {
+      flex: 1;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 10px 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .panel-body {
+      padding: 13px;
+      overflow-y: auto;
+      flex: 1;
+      max-height: calc(100vh - 148px);
+    }
+    .field { margin-bottom: 10px; }
+    .field label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    input[type="text"], select, textarea {
+      width: 100%;
+      background: #091021;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      color: var(--text);
+      padding: 6px 9px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .inline-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin: 8px 0 11px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .checks label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+    .sub-box {
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.06);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      margin-bottom: 10px;
+    }
+    .sub-box-title {
+      font-size: 11px;
+      color: var(--agy);
+      font-weight: 700;
+      margin-bottom: 7px;
+    }
+    .skill-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .skill-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: var(--mono);
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: var(--ok);
+    }
+    .skill-chip button {
+      border: none;
+      background: transparent;
+      color: inherit;
+      padding: 0 2px;
+      font-size: 11px;
+    }
+    .skill-results {
+      max-height: 120px;
+      overflow-y: auto;
+      margin-top: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .skill-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      background: #091021;
+      border: 1px solid #1e2d4f;
+      font-size: 11px;
+    }
+    .skill-row-desc {
+      color: var(--muted);
+      font-size: 10px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 215px;
+    }
+
+    /* Kanban */
+    .kanban-wrap {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(210px, 1fr));
+      gap: 10px;
+      min-height: 0;
+      overflow-x: auto;
+    }
+    .kanban-col {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      min-height: 460px;
+      max-height: calc(100vh - 134px);
+    }
+    .col-header {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(21, 32, 59, 0.55);
+      border-radius: 12px 12px 0 0;
+    }
+    .col-count {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .col-cards {
+      padding: 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex: 1;
+    }
+    .card {
+      background: #101933;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: transform 0.12s, border-color 0.15s;
+    }
+    .card:hover { border-color: #3a5591; }
+    .card.status-running { border-color: rgba(56, 189, 248, 0.65); box-shadow: 0 0 12px rgba(56, 189, 248, 0.12); }
+    .card.status-waiting_approval { border-color: rgba(251, 191, 36, 0.65); }
+    .card.status-failed { border-color: rgba(248, 113, 113, 0.5); }
+    .card.status-completed { border-color: rgba(52, 211, 153, 0.4); }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .agent-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(129, 140, 248, 0.18);
+      color: #a5b4fc;
+      border: 1px solid rgba(129, 140, 248, 0.35);
+    }
+    .agent-tag.agy {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .task-id {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .card-goal {
+      font-size: 12px;
+      line-height: 1.45;
+      color: #f1f5f9;
+      word-break: break-word;
+    }
+    .card-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .chip {
+      font-size: 10px;
+      font-family: var(--mono);
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #0a1124;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .chip.model { color: #93c5fd; border-color: rgba(96, 165, 250, 0.35); }
+    .chip.skill { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
+    .card-err {
+      font-size: 11px;
+      color: var(--err);
+      background: rgba(248, 113, 113, 0.1);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      border-radius: 6px;
+      padding: 5px 7px;
+      word-break: break-word;
+    }
+    .card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 2px;
+    }
+
+    /* Telemetry & Brain Radar */
+    .right-pane {
+      max-height: calc(100vh - 134px);
+    }
+    .event-list, .brain-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .ev-item {
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: #091022;
+      border: 1px solid #1b2847;
+      font-size: 11px;
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    .ev-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 10px;
+      margin-bottom: 3px;
+      color: var(--muted);
+    }
+    .ev-type-thinking { color: #c084fc; font-weight: 700; }
+    .ev-type-tool_call { color: #38bdf8; font-weight: 700; }
+    .ev-type-progress { color: #94a3b8; font-weight: 700; }
+    .ev-type-artifact_produced { color: #fbbf24; font-weight: 700; }
+    .ev-type-completed { color: #34d399; font-weight: 700; }
+    .ev-type-error { color: #f87171; font-weight: 700; }
+
+    .brain-card {
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: #0b1328;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .brain-title { font-size: 12px; font-weight: 600; color: #f8fafc; }
+    .brain-sub { font-size: 10px; font-family: var(--mono); color: var(--muted); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 8, 18, 0.78);
+      display: none;
+      place-items: center;
+      z-index: 50;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal {
+      width: min(880px, 95vw);
+      max-height: 85vh;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .modal-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    pre.code-out {
+      margin: 0;
+      padding: 10px;
+      background: #060b17;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .hidden { display: none !important; }
+    .metrics-strip {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .metric-pill {
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #0d162c;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .metric-pill strong { color: var(--text); }
+    .metric-pill.ok strong { color: var(--ok); }
+    .metric-pill.warn strong { color: var(--warn); }
+    .metric-pill.bad strong { color: var(--danger); }
+    .card-media {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+    .card-thumb {
+      width: 68px;
+      height: 68px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      cursor: zoom-in;
+      background: #060b17;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .card-thumb:hover {
+      transform: scale(1.04);
+      border-color: var(--accent);
+    }
+    .lightbox-img {
+      max-width: 100%;
+      max-height: 70vh;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: block;
+      margin: 0 auto 10px;
+      background: #060b17;
+    }
+    .diff-file-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .diff-file-chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #0b1328;
+      border: 1px solid var(--border);
+    }
+    .diff-view {
+      background: #060b17;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      overflow-x: auto;
+      line-height: 1.45;
+    }
+    .diff-line { white-space: pre-wrap; word-break: break-word; padding: 0 4px; border-radius: 3px; cursor: pointer; }
+    .diff-line:hover { background: rgba(56, 189, 248, 0.14); }
+    .diff-add { color: #4ade80; background: rgba(74, 222, 128, 0.08); }
+    .diff-del { color: #f87171; background: rgba(248, 113, 113, 0.08); }
+    .diff-hunk { color: #38bdf8; font-weight: 600; }
+    .diff-comment-box {
+      margin: 6px 0 8px 12px;
+      padding: 8px;
+      border-radius: 7px;
+      background: #0d162c;
+      border: 1px solid var(--accent);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .term-box {
+      background: #050914;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #e2e8f0;
+      height: 360px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.4;
+    }
+    .fact-item, .sched-item {
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: #0b1328;
+      border: 1px solid var(--border);
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      background: #172546;
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      z-index: 60;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-logo">NX</div>
+      <div>
+        <h1>NexusAgent 中央多 Agent 全能操控看板</h1>
+        <small id="metaLine">Loading state...</small>
+      </div>
+    </div>
+
+    <div class="fleet-bar" id="fleetBar"></div>
+
+    <div class="header-actions">
+      <span class="audit-badge" id="auditBadge">SHA-256 校验中</span>
+      <button onclick="openGitDiff()">🔀 Git Diff</button>
+      <button onclick="runReadyTasks()" class="primary">▶ 执行就绪</button>
+      <button onclick="clearFinishedTasks()">🧹 清理已完结</button>
+      <button onclick="refreshState()">↻ 刷新</button>
+    </div>
+  </header>
+
+  <div class="sub-toolbar">
+    <div class="workdir-bar">
+      <span style="color:var(--muted);font-weight:600">📁 工作目录:</span>
+      <input type="text" id="globalWorkDir" placeholder="输入目标工程目录..." />
+      <select id="workDirPreset" onchange="applyWorkDirPreset()">
+        <option value="">快速切换常用目录...</option>
+      </select>
+    </div>
+    <div class="metrics-strip" id="metricsStrip"></div>
+    <div class="voice-bar">
+      <button id="voiceCmdBtn" class="voice-btn" onclick="toggleVoiceCapture('command')">🎙️ 语音操控 (口述指令)</button>
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--muted)">
+        <input type="checkbox" id="ttsToggle" />
+        <span>🔊 任务结果语音播报</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- Left Command Center -->
+    <section class="panel">
+      <div class="panel-tabs">
+        <button class="tab-btn active" id="tabDirectBtn" onclick="switchLeftTab('direct')">🎯 点名直派</button>
+        <button class="tab-btn" id="tabPlanBtn" onclick="switchLeftTab('plan')">🧠 包工头拆单</button>
+      </div>
+
+      <div class="panel-body" id="directPanel">
+        <div class="field">
+          <label>目标执行 Agent</label>
+          <select id="directAgent" onchange="onAgentSelectChange()">
+            <option value="agy">agy — Google Antigravity (双模原生)</option>
+            <option value="hermes">hermes — Hermes Agent CLI</option>
+            <option value="zcode">zcode — 智谱 ZCode (GLM)</option>
+            <option value="workbuddy">workbuddy — 腾讯 Workbuddy</option>
+            <option value="qoder">qoder — 阿里 QoderCLI</option>
+            <option value="gemini">gemini — Google Gemini CLI</option>
+            <option value="autoclaw">autoclaw — AutoClaw / OpenClaw</option>
+          </select>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" id="modelField">
+            <label>模型选择 (Model)</label>
+            <select id="modelSelect" onchange="onModelSelectChange()"></select>
+            <input type="text" id="customModelInput" class="hidden" style="margin-top:5px" placeholder="输入自定义 model ID" />
+          </div>
+          <div class="field" id="effortField">
+            <label>推理强度 (Effort)</label>
+            <select id="effortSelect">
+              <option value="">默认</option>
+              <option value="minimal">minimal</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sub-box" id="sessionOptionsBox">
+          <div class="sub-box-title" id="sessionBoxTitle">会话与权限模式参数</div>
+          <div class="grid-2">
+            <div class="field" id="agyModeField">
+              <label>链路模式</label>
+              <select id="agyMode">
+                <option value="headless">headless (无头新起)</option>
+                <option value="resume">resume (续接指定会话)</option>
+                <option value="desktop_watch">desktop_watch (只读采集桌面)</option>
+              </select>
+            </div>
+            <div class="field" id="execModeField">
+              <label>执行权限模式</label>
+              <select id="execModeSelect"></select>
+            </div>
+          </div>
+          <div class="field">
+            <label>
+              <span>会话 ID (`conversation_id` / `--resume`)</span>
+              <button type="button" class="sm" onclick="fillLatestBrain()">填入最近桌面会话</button>
+            </label>
+            <input type="text" id="agyConvId" placeholder="留空新建，或填会话 ID 接力续聊" />
+          </div>
+          <div class="inline-row" style="justify-content:space-between;font-size:11px">
+            <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
+              <input type="checkbox" id="continueLastCheck" /> 续接最近一次会话 (`--continue`)
+            </label>
+          </div>
+          <div class="field hidden" id="addDirsField" style="margin-top:7px;margin-bottom:0">
+            <label>额外挂载目录 (`--add-dir`，逗号分隔)</label>
+            <input type="text" id="addDirsInput" placeholder="例如 D:\projects\shared-lib 或 ~/shared-lib" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>
+            <span>任务指令 (Goal)</span>
+            <button type="button" class="sm voice-btn" id="voiceGoalBtn" onclick="toggleVoiceCapture('goal')">🎙️ 语音输入</button>
+          </label>
+          <textarea id="directGoal" placeholder="输入清晰的任务目标，或点击右上角麦克风直接口述..."></textarea>
+        </div>
+
+        <div class="field">
+          <label>附件 / 参考图片路径 (`--image` / `--attach`，逗号或换行分隔)</label>
+          <input type="text" id="attachmentsInput" placeholder="例如 ./assets/design.png 或 D:\workspace\spec.png" />
+        </div>
+
+        <div class="field">
+          <label>挂载本地技能库 (`skills_vault.db`)</label>
+          <div class="inline-row">
+            <input type="text" id="skillSearchInput" placeholder="搜技能名/关键词，如 git, pytest, nexus..." onkeydown="if(event.key==='Enter'){event.preventDefault();searchSkills();}" />
+            <button type="button" class="sm" onclick="searchSkills()">🔍</button>
+          </div>
+          <div class="skill-chips" id="mountedSkillsChips"></div>
+          <div class="skill-results" id="skillResults"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>上游依赖 Task ID</label>
+            <input type="text" id="directDeps" placeholder="例如 task_abc123" />
+          </div>
+          <div class="field">
+            <label>容灾备选 Agent</label>
+            <select id="directFallback">
+              <option value="">无自动切换</option>
+              <option value="hermes">hermes</option>
+              <option value="agy">agy</option>
+              <option value="zcode">zcode</option>
+              <option value="qoder">qoder</option>
+              <option value="workbuddy">workbuddy</option>
+              <option value="gemini">gemini</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="sub-box" id="advancedCustomBox" style="margin-bottom:9px">
+          <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--accent)">⚙️ 高级自定义参数（人设 / 超时 / 重试 / 门禁）</summary>
+          <div style="margin-top:8px">
+            <div class="field">
+              <label>系统提示词 / 角色人设 (`system_prompt`)</label>
+              <textarea id="systemPromptInput" style="min-height:46px" placeholder="例如：你是资深 Python 架构师，只输出最小改动方案..."></textarea>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label>超时秒数 (`timeout_seconds`)</label>
+                <input type="number" id="timeoutInput" min="15" max="3600" value="180" />
+              </div>
+              <div class="field">
+                <label>失败自动重试 (`max_retries`)</label>
+                <input type="number" id="maxRetriesInput" min="0" max="5" value="0" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field hidden" id="thinkingField">
+                <label>Qoder 思考模式 (`--thinking`)</label>
+                <select id="qoderThinkingSelect">
+                  <option value="">默认</option>
+                  <option value="auto">auto</option>
+                  <option value="adaptive">adaptive</option>
+                  <option value="enabled">enabled</option>
+                  <option value="disabled">disabled</option>
+                </select>
+              </div>
+              <div class="field hidden" id="maxTurnsField">
+                <label>Workbuddy 最大轮数 (`--max-turns`)</label>
+                <input type="number" id="workbuddyMaxTurnsInput" min="1" max="200" placeholder="留空不限" />
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>验收门禁命令 (`gate_commands`，每行或逗号分隔)</label>
+              <input type="text" id="gateCommandsInput" placeholder="例如 uv run pytest -q" />
+            </div>
+          </div>
+        </details>
+
+        <div class="checks">
+          <label><input type="checkbox" id="directWorktree" /> 启用 Git Worktree 沙箱隔离（防并发踩代码）</label>
+          <label><input type="checkbox" id="directApproval" /> 执行前挂起等待我人工审批 (HITL)</label>
+          <label><input type="checkbox" id="directAutoRun" checked /> 提交后立即自动调度执行</label>
+        </div>
+
+        <button class="primary" style="width:100%; padding:9px" onclick="submitDirectTask()">🚀 立即派单给该 Agent</button>
+      </div>
+
+      <div class="panel-body hidden" id="planPanel">
+        <div class="field">
+          <label>值班包工头（谁来拆解目标成多 Agent DAG）</label>
+          <select id="foremanAgent">
+            <option value="heuristic">heuristic — 零成本规则秒拆（无需 LLM 耗时）</option>
+            <option value="agy">agy — 让 Antigravity 当主脑拆单</option>
+            <option value="hermes">hermes — 让 Hermes 当主脑拆单</option>
+            <option value="zcode">zcode — 让 ZCode 当主脑拆单</option>
+            <option value="qoder">qoder — 让 QoderCLI 当主脑拆单</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>
+            <span>高层业务目标 (Objective)</span>
+            <button type="button" class="sm voice-btn" id="voicePlanBtn" onclick="toggleVoiceCapture('plan')">🎙️ 语音输入</button>
+          </label>
+          <textarea id="planObjective" placeholder="例如：抓取目标网页接口，重构 Python SDK 并生成交付报告..."></textarea>
+        </div>
+
+        <div class="checks">
+          <label><input type="checkbox" id="planApproval" checked /> 拆单后先进入待审批栏，由我放行再跑</label>
+          <label><input type="checkbox" id="planWorktree" /> 为拆出的任务启用 Git Worktree 隔离</label>
+          <label><input type="checkbox" id="planAutoRun" checked /> 自动拉起非审批就绪节点</label>
+        </div>
+
+        <button class="primary" style="width:100%; padding:9px" onclick="submitForemanPlan()">🗺 生成多 Agent 任务图并下发</button>
+      </div>
+    </section>
+
+    <!-- Center Kanban -->
+    <section class="kanban-wrap">
+      <div class="kanban-col">
+        <div class="col-header"><span>⏳ 待调度 (PENDING)</span><span class="col-count" id="cntPending">0</span></div>
+        <div class="col-cards" id="colPending"></div>
+      </div>
+      <div class="kanban-col">
+        <div class="col-header"><span style="color:var(--warn)">✋ 待你审批 (HITL)</span><span class="col-count" id="cntApproval">0</span></div>
+        <div class="col-cards" id="colApproval"></div>
+      </div>
+      <div class="kanban-col">
+        <div class="col-header"><span style="color:var(--accent)">⚡ 执行中 (RUNNING)</span><span class="col-count" id="cntRunning">0</span></div>
+        <div class="col-cards" id="colRunning"></div>
+      </div>
+      <div class="kanban-col">
+        <div class="col-header"><span style="color:var(--ok)">📦 已交付 / 归档</span><span class="col-count" id="cntDone">0</span></div>
+        <div class="col-cards" id="colDone"></div>
+      </div>
+    </section>
+
+    <!-- Right Telemetry, Brain, Blackboard, Schedules & Terminal -->
+    <section class="panel right-pane">
+      <div class="panel-tabs" style="flex-wrap:wrap">
+        <button class="tab-btn active" id="tabEventsBtn" onclick="switchRightTab('events')">📡 总控流</button>
+        <button class="tab-btn" id="tabBrainBtn" onclick="switchRightTab('brain')">🧬 雷达</button>
+        <button class="tab-btn" id="tabFactsBtn" onclick="switchRightTab('facts')">🧠 黑板</button>
+        <button class="tab-btn" id="tabSchedBtn" onclick="switchRightTab('schedules')">⏰ 定时</button>
+        <button class="tab-btn" id="tabTermBtn" onclick="switchRightTab('terminal')">💻 终端</button>
+      </div>
+
+      <div class="panel-body" id="eventsPanel">
+        <div class="inline-row" style="margin-bottom:10px">
+          <input type="text" id="eventFilter" placeholder="过滤 task_id / agent / 关键词..." oninput="renderEvents()" />
+          <button class="sm" onclick="clearEvents()">清空</button>
+        </div>
+        <div class="event-list" id="eventList"></div>
+      </div>
+
+      <div class="panel-body hidden" id="brainPanel">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:8px">
+          实时探测 <code>~/.gemini/antigravity/brain/</code> 桌面会话轨迹，可直接查看思考与工具调用，或点名续接进看板流水线。
+        </div>
+        <div class="brain-list" id="brainList"></div>
+      </div>
+
+      <div class="panel-body hidden" id="factsPanel">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:8px">
+          所有 Agent 共享的持久化公共黑板（<code>facts</code> 表），派发新任务时自动注入任务上下文。
+        </div>
+        <div class="inline-row" style="margin-bottom:8px">
+          <input type="text" id="newFactInput" placeholder="输入全局约定/事实，如：禁止修改 config.prod..." onkeydown="if(event.key==='Enter'){event.preventDefault();addFact();}" />
+          <button class="sm primary" onclick="addFact()">＋写入</button>
+        </div>
+        <div class="brain-list" id="factsList"></div>
+      </div>
+
+      <div class="panel-body hidden" id="schedulesPanel">
+        <div class="sub-box">
+          <div class="sub-box-title">新建定时巡检任务</div>
+          <div class="field">
+            <input type="text" id="schedName" placeholder="巡检名称，如：每日代码健康检查" />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <select id="schedAgent">
+                <option value="hermes">hermes</option>
+                <option value="agy">agy</option>
+                <option value="qoder">qoder</option>
+                <option value="workbuddy">workbuddy</option>
+                <option value="zcode">zcode</option>
+                <option value="gemini">gemini</option>
+              </select>
+            </div>
+            <div class="field">
+              <select id="schedInterval">
+                <option value="60">每 1 分钟</option>
+                <option value="300">每 5 分钟</option>
+                <option value="1800">每 30 分钟</option>
+                <option value="3600" selected>每 1 小时</option>
+                <option value="86400">每 24 小时</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <textarea id="schedGoal" style="min-height:46px" placeholder="定时执行的任务指令..."></textarea>
+          </div>
+          <button class="sm primary" style="width:100%" onclick="createSchedule()">⏰ 创建定时巡检</button>
+        </div>
+        <div class="sub-box">
+          <div class="sub-box-title">Webhook 触发地址（外部告警自动建卡）</div>
+          <pre class="code-out" style="font-size:10px">POST /api/webhooks/trigger
+{"agent_id":"agy","source":"ci","goal":"检查并修复失败测试"}</pre>
+        </div>
+        <div class="brain-list" id="schedulesList"></div>
+      </div>
+
+      <div class="panel-body hidden" id="terminalPanel">
+        <div class="inline-row" style="margin-bottom:6px">
+          <select id="termShellSelect" style="width:115px">
+            <option value="powershell">PowerShell</option>
+            <option value="cmd">CMD</option>
+          </select>
+          <input type="text" id="termCustomCmd" placeholder="或直接填交互命令如 python -i" />
+          <button class="sm primary" onclick="startTerminalSession()">▶ 启动</button>
+          <button class="sm danger" onclick="stopActiveTerminal()">⏹ 停止</button>
+        </div>
+        <div class="inline-row" style="margin-bottom:6px">
+          <select id="termSessionSelect" onchange="renderTerminalView()"></select>
+        </div>
+        <div class="term-box" id="termViewport">未启动交互终端，点击上方“▶ 启动”即可在当前工作目录打开实时会话。</div>
+        <div class="inline-row" style="margin-top:6px">
+          <input type="text" id="termInput" placeholder="输入命令并回车发送给终端..." onkeydown="if(event.key==='Enter'){event.preventDefault();sendTerminalInput();}" />
+          <button class="sm primary" onclick="sendTerminalInput()">发送</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-backdrop" id="modalBackdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <span id="modalTitle">详情</span>
+        <button class="sm" onclick="closeModal()">关闭</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let state = { agents: [], tasks: [], events: [], brain_sessions: [], audit: {}, models_catalog: {} };
+    let liveEvents = [];
+    let mountedSkills = [];
+    let recognition = null;
+    let activeVoiceTarget = null;
+    let catalogPopulated = false;
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      setTimeout(() => { el.style.display = "none"; }, 2800);
+    }
+
+    function speakText(text) {
+      if (!("speechSynthesis" in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(String(text).slice(0, 500));
+        utter.lang = "zh-CN";
+        utter.rate = 1.05;
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    function switchLeftTab(tab) {
+      document.getElementById("directPanel").classList.toggle("hidden", tab !== "direct");
+      document.getElementById("planPanel").classList.toggle("hidden", tab !== "plan");
+      document.getElementById("tabDirectBtn").classList.toggle("active", tab === "direct");
+      document.getElementById("tabPlanBtn").classList.toggle("active", tab === "plan");
+    }
+
+    function switchRightTab(tab) {
+      const mapping = [
+        ["events", "eventsPanel", "tabEventsBtn"],
+        ["brain", "brainPanel", "tabBrainBtn"],
+        ["facts", "factsPanel", "tabFactsBtn"],
+        ["schedules", "schedulesPanel", "tabSchedBtn"],
+        ["terminal", "terminalPanel", "tabTermBtn"],
+      ];
+      for (const [key, panelId, btnId] of mapping) {
+        document.getElementById(panelId).classList.toggle("hidden", tab !== key);
+        document.getElementById(btnId).classList.toggle("active", tab === key);
+      }
+      if (tab === "terminal") renderTerminalView();
+    }
+
+    function populateCatalogUI() {
+      const cat = state.models_catalog || {};
+      const wdInput = document.getElementById("globalWorkDir");
+      if (!wdInput.value && state.working_dir) {
+        wdInput.value = state.working_dir;
+      }
+
+      const presetSel = document.getElementById("workDirPreset");
+      if (presetSel.options.length <= 1 && Array.isArray(cat.workspace_presets)) {
+        cat.workspace_presets.forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p;
+          opt.textContent = p;
+          presetSel.appendChild(opt);
+        });
+      }
+
+      if (!catalogPopulated && Array.isArray(cat.agy)) {
+        catalogPopulated = true;
+      }
+      onAgentSelectChange();
+    }
+
+    function applyWorkDirPreset() {
+      const val = document.getElementById("workDirPreset").value;
+      if (val) {
+        document.getElementById("globalWorkDir").value = val;
+        showToast("已切换工作目录: " + val);
+      }
+    }
+
+    function _populateModelDropdown(items) {
+      const modelSel = document.getElementById("modelSelect");
+      const prev = modelSel.value;
+      modelSel.innerHTML = '<option value="">默认模型 (沿用全局设置)</option>';
+      (items || []).forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        modelSel.appendChild(opt);
+      });
+      const customOpt = document.createElement("option");
+      customOpt.value = "__custom__";
+      customOpt.textContent = "✎ 手动输入自定义模型 ID...";
+      modelSel.appendChild(customOpt);
+      if (prev && [...modelSel.options].some(o => o.value === prev)) {
+        modelSel.value = prev;
+      }
+      onModelSelectChange();
+    }
+
+    function onModelSelectChange() {
+      const modelSel = document.getElementById("modelSelect");
+      const customInp = document.getElementById("customModelInput");
+      customInp.classList.toggle("hidden", modelSel.value !== "__custom__");
+    }
+
+    function onAgentSelectChange() {
+      const agent = document.getElementById("directAgent").value;
+      const cat = state.models_catalog || {};
+      const isAgy = agent === "agy";
+      const isHermes = agent === "hermes";
+      const isZcode = agent === "zcode";
+      const isWorkbuddy = agent === "workbuddy";
+      const isQoder = agent === "qoder";
+      const isGemini = agent === "gemini";
+
+      const hasModelSupport = isAgy || isWorkbuddy || isQoder || isGemini || isHermes;
+      document.getElementById("modelField").classList.toggle("hidden", !hasModelSupport);
+      document.getElementById("modelSelect").classList.toggle("hidden", !hasModelSupport);
+      if (hasModelSupport) {
+        _populateModelDropdown(cat[agent] || []);
+      } else {
+        document.getElementById("customModelInput").classList.add("hidden");
+      }
+
+      document.getElementById("effortField").classList.toggle("hidden", !(isAgy || isHermes || isWorkbuddy || isQoder));
+      document.getElementById("agyModeField").classList.toggle("hidden", !isAgy);
+      document.getElementById("addDirsField").classList.toggle("hidden", !(isAgy || isWorkbuddy || isQoder));
+      document.getElementById("thinkingField").classList.toggle("hidden", !isQoder);
+      document.getElementById("maxTurnsField").classList.toggle("hidden", !isWorkbuddy);
+
+      const execField = document.getElementById("execModeField");
+      const execSel = document.getElementById("execModeSelect");
+      const prevExec = execSel.value;
+      const modeSets = {
+        agy: [
+          ["auto", "auto (全自动执行)"],
+          ["plan", "plan (仅规划只读)"],
+          ["accept-edits", "accept-edits (自动改文件)"],
+        ],
+        zcode: [
+          ["yolo", "yolo (全自动)"],
+          ["build", "build"],
+          ["edit", "edit"],
+          ["plan", "plan"],
+          ["guarded", "guarded"],
+        ],
+        workbuddy: [
+          ["bypassPermissions", "bypassPermissions (免确认)"],
+          ["auto", "auto"],
+          ["acceptEdits", "acceptEdits (自动改文件)"],
+          ["plan", "plan (只读规划)"],
+          ["default", "default"],
+          ["dontAsk", "dontAsk"],
+        ],
+        qoder: [
+          ["bypass_permissions", "bypass_permissions (免确认)"],
+          ["auto", "auto"],
+          ["accept_edits", "accept_edits (自动改文件)"],
+          ["default", "default"],
+          ["dont_ask", "dont_ask"],
+        ],
+        gemini: [
+          ["default", "default (标准)"],
+          ["yolo", "yolo (-y 全自动确认)"],
+          ["sandbox", "sandbox (-s 沙盒隔离)"],
+        ],
+      };
+      if (modeSets[agent]) {
+        execField.classList.remove("hidden");
+        execSel.innerHTML = modeSets[agent].map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+        if (modeSets[agent].some(([v]) => v === prevExec)) execSel.value = prevExec;
+      } else {
+        execField.classList.add("hidden");
+      }
+
+      document.getElementById("sessionOptionsBox").classList.toggle(
+        "hidden",
+        !(isAgy || isHermes || isZcode || isWorkbuddy || isQoder || isGemini)
+      );
+    }
+
+    function fillLatestBrain() {
+      if (state.brain_sessions && state.brain_sessions.length > 0) {
+        document.getElementById("directAgent").value = "agy";
+        onAgentSelectChange();
+        document.getElementById("agyConvId").value = state.brain_sessions[0].conversation_id;
+        document.getElementById("agyMode").value = "resume";
+        showToast("已填入最近桌面会话 ID");
+      } else {
+        showToast("未发现本地桌面会话");
+      }
+    }
+
+    function addDep(taskId) {
+      const inp = document.getElementById("directDeps");
+      const cur = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+      if (!cur.includes(taskId)) cur.push(taskId);
+      inp.value = cur.join(", ");
+      switchLeftTab("direct");
+      showToast(`已将 ${taskId} 设为上游依赖`);
+    }
+
+    function renderMountedSkills() {
+      const box = document.getElementById("mountedSkillsChips");
+      box.innerHTML = mountedSkills.map((s, idx) => `
+        <span class="skill-chip">
+          <span>${esc(s.name)}</span>
+          <button type="button" onclick="removeSkill(${idx})" title="移除">×</button>
+        </span>
+      `).join("");
+    }
+
+    function mountSkill(name, path) {
+      if (!mountedSkills.some(s => s.name === name)) {
+        mountedSkills.push({ name, path });
+        renderMountedSkills();
+        showToast("已挂载技能: " + name);
+      }
+    }
+
+    function removeSkill(idx) {
+      mountedSkills.splice(idx, 1);
+      renderMountedSkills();
+    }
+
+    async function searchSkills() {
+      const q = document.getElementById("skillSearchInput").value.trim();
+      try {
+        const data = await api(`/api/skills?q=${encodeURIComponent(q)}`);
+        const resEl = document.getElementById("skillResults");
+        const list = data.skills || [];
+        if (!list.length) {
+          resEl.innerHTML = `<div class="skill-row"><span style="color:var(--muted)">未找到匹配技能</span></div>`;
+          return;
+        }
+        resEl.innerHTML = list.map(s => `
+          <div class="skill-row">
+            <div style="min-width:0">
+              <div style="font-weight:700;font-family:var(--mono)">${esc(s.name)}</div>
+              <div class="skill-row-desc" title="${esc(s.description)}">${esc(s.description)}</div>
+            </div>
+            <button type="button" class="sm ok" onclick="mountSkill('${esc(s.name)}', '${esc(s.path)}')">+ 挂载</button>
+          </div>
+        `).join("");
+      } catch (err) {
+        showToast("搜索技能失败: " + err.message);
+      }
+    }
+
+    function stopVoiceCapture() {
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+      }
+      document.querySelectorAll(".voice-btn").forEach(b => b.classList.remove("recording"));
+      activeVoiceTarget = null;
+    }
+
+    function toggleVoiceCapture(target) {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast("当前浏览器不支持 Web Speech 语音识别，请使用 Chrome/Edge");
+        return;
+      }
+      if (activeVoiceTarget === target) {
+        stopVoiceCapture();
+        return;
+      }
+      stopVoiceCapture();
+      activeVoiceTarget = target;
+      const btnId = target === "command" ? "voiceCmdBtn" : (target === "goal" ? "voiceGoalBtn" : "voicePlanBtn");
+      document.getElementById(btnId).classList.add("recording");
+
+      recognition = new SpeechRec();
+      recognition.lang = "zh-CN";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event) => {
+        const transcript = (event.results[0] && event.results[0][0] && event.results[0][0].transcript) || "";
+        if (!transcript) return;
+        if (target === "goal") {
+          const el = document.getElementById("directGoal");
+          el.value = (el.value ? el.value + "\n" : "") + transcript;
+          showToast("语音已填入任务指令");
+        } else if (target === "plan") {
+          const el = document.getElementById("planObjective");
+          el.value = (el.value ? el.value + "\n" : "") + transcript;
+          showToast("语音已填入拆单目标");
+        } else {
+          handleVoiceCommand(transcript);
+        }
+      };
+      recognition.onerror = (e) => {
+        showToast("语音识别失败: " + (e.error || "mic error"));
+      };
+      recognition.onend = () => {
+        stopVoiceCapture();
+      };
+      recognition.start();
+      showToast("正在聆听中文语音指令...");
+    }
+
+    async function handleVoiceCommand(text) {
+      const t = text.trim();
+      const lower = t.toLowerCase();
+      showToast("识别到语音: " + t);
+
+      if (t.includes("批准全部") || t.includes("全部批准") || t.includes("全部放行")) {
+        const waiting = (state.tasks || []).filter(x => x.status === "waiting_approval");
+        for (const item of waiting) {
+          await approveTask(item.task_id, true);
+        }
+        if (document.getElementById("ttsToggle").checked) speakText(`已批准 ${waiting.length} 个任务`);
+        return;
+      }
+      if (t === "运行" || t.includes("执行就绪")) {
+        await runReadyTasks();
+        return;
+      }
+      if (t.includes("清理已完结")) {
+        await clearFinishedTasks();
+        return;
+      }
+
+      // Foreman routing: "让 Hermes 当包工头..." or "拆单..."
+      if (t.includes("包工头") || t.includes("拆单") || t.includes("拆解")) {
+        switchLeftTab("plan");
+        const fSel = document.getElementById("foremanAgent");
+        if (lower.includes("hermes") || t.includes("赫尔墨斯")) fSel.value = "hermes";
+        else if (lower.includes("zcode") || t.includes("智谱")) fSel.value = "zcode";
+        else if (lower.includes("qoder")) fSel.value = "qoder";
+        else if (lower.includes("agy") || t.includes("蚂蚁") || t.includes("原生")) fSel.value = "agy";
+        else fSel.value = "heuristic";
+        document.getElementById("planObjective").value = t;
+        if (document.getElementById("ttsToggle").checked) speakText("已填入包工头拆单目标，请确认或直接发送");
+        return;
+      }
+
+      // Direct Dispatch voice routing
+      switchLeftTab("direct");
+      const agentSel = document.getElementById("directAgent");
+      if (lower.includes("zcode") || t.includes("智谱")) agentSel.value = "zcode";
+      else if (lower.includes("hermes")) agentSel.value = "hermes";
+      else if (lower.includes("workbuddy")) agentSel.value = "workbuddy";
+      else if (lower.includes("qoder")) agentSel.value = "qoder";
+      else if (lower.includes("gemini cli")) agentSel.value = "gemini";
+      else if (lower.includes("agy") || t.includes("蚂蚁") || t.includes("默认") || t.includes("原生")) agentSel.value = "agy";
+      onAgentSelectChange();
+
+      // Model voice match for agy
+      if (agentSel.value === "agy") {
+        const mSel = document.getElementById("modelSelect");
+        if (lower.includes("opus")) mSel.value = "claude-opus-5-5-high";
+        else if (lower.includes("sonnet")) mSel.value = "claude-sonnet-5-5-high";
+        else if (lower.includes("flash")) mSel.value = "gemini-3.8-flash-high";
+        else if (lower.includes("hydrogen")) mSel.value = "gemini-4-hydrogen-xhigh";
+        else if (lower.includes("orchestrator")) mSel.value = "gemini-pro-orchestrator-g1-pro";
+      }
+
+      document.getElementById("directGoal").value = t;
+      if (document.getElementById("ttsToggle").checked) {
+        speakText(`已为你选中 ${agentSel.value} 并填入指令`);
+      }
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function refreshState() {
+      try {
+        state = await api("/api/state");
+        if (liveEvents.length === 0 && Array.isArray(state.events)) {
+          liveEvents = state.events.slice(-120);
+        }
+        populateCatalogUI();
+        renderAll();
+      } catch (err) {
+        showToast("刷新失败: " + err.message);
+      }
+    }
+
+    function renderAll() {
+      document.getElementById("metaLine").textContent =
+        `v${state.version || "0.6"} · Ledger: ${state.ledger_id || "-"} · WorkDir: ${state.working_dir || "-"}`;
+
+      const auditEl = document.getElementById("auditBadge");
+      const valid = state.audit && state.audit.valid;
+      auditEl.className = "audit-badge" + (valid ? "" : " bad");
+      auditEl.textContent = valid
+        ? `✓ SHA-256 审计链 (${state.audit.checkpoints || 0})`
+        : `⚠ 审计异常`;
+
+      const fleetBar = document.getElementById("fleetBar");
+      fleetBar.innerHTML = (state.agents || []).map(a => `
+        <div class="agent-pill" title="${esc(a.name)}&#10;${esc(a.path || 'not in PATH')}" onclick="selectAgent('${esc(a.agent_id)}')">
+          <span class="dot ${a.status === 'ready' ? 'ready' : 'missing'}"></span>
+          <span>${esc(a.agent_id)}</span>
+        </div>
+      `).join("");
+
+      const m = state.metrics || {};
+      const strip = document.getElementById("metricsStrip");
+      if (strip) {
+        strip.innerHTML = `
+          <span class="metric-pill">总任务 <strong>${m.total ?? 0}</strong></span>
+          <span class="metric-pill warn">运行 <strong>${m.running ?? 0}</strong></span>
+          <span class="metric-pill ok">完成 <strong>${m.completed ?? 0}</strong></span>
+          <span class="metric-pill bad">失败 <strong>${m.failed ?? 0}</strong></span>
+          <span class="metric-pill ok">成功率 <strong>${m.success_rate ?? 100}%</strong></span>
+        `;
+      }
+
+      renderKanban();
+      renderEvents();
+      renderBrainSessions();
+      renderFacts();
+      renderSchedules();
+      renderTerminalView();
+    }
+
+    function selectAgent(agentId) {
+      const sel = document.getElementById("directAgent");
+      for (const opt of sel.options) {
+        if (opt.value === agentId) {
+          sel.value = agentId;
+          onAgentSelectChange();
+          switchLeftTab("direct");
+          break;
+        }
+      }
+    }
+
+    function _applyModelToForm(agentId, model) {
+      if (!model) return;
+      const sel = document.getElementById("modelSelect");
+      if ([...sel.options].some(o => o.value === model)) {
+        sel.value = model;
+      } else {
+        sel.value = "__custom__";
+        document.getElementById("customModelInput").value = model;
+      }
+      onModelSelectChange();
+    }
+
+    function followUpTask(taskId) {
+      const t = (state.tasks || []).find(x => x.task_id === taskId);
+      if (!t) return;
+      selectAgent(t.assigned_agent_id);
+      const p = t.parameters || {};
+      _applyModelToForm(t.assigned_agent_id, p.model);
+      if (p.effort) document.getElementById("effortSelect").value = p.effort;
+      if (p.conversation_id) {
+        document.getElementById("agyConvId").value = p.conversation_id;
+        if (t.assigned_agent_id === "agy") document.getElementById("agyMode").value = "resume";
+      } else {
+        document.getElementById("continueLastCheck").checked = true;
+      }
+      document.getElementById("directDeps").value = taskId;
+      document.getElementById("directGoal").focus();
+      showToast(`已开启基于 ${taskId} 的多轮追问/接力`);
+    }
+
+    function cloneTaskToForm(taskId) {
+      const t = (state.tasks || []).find(x => x.task_id === taskId);
+      if (!t) return;
+      selectAgent(t.assigned_agent_id);
+      const p = t.parameters || {};
+      _applyModelToForm(t.assigned_agent_id, p.model);
+      document.getElementById("effortSelect").value = p.effort || "";
+      document.getElementById("agyConvId").value = p.conversation_id || "";
+      document.getElementById("directGoal").value = t.goal;
+      document.getElementById("attachmentsInput").value = (p.attachments || []).join(", ");
+      document.getElementById("systemPromptInput").value = p.system_prompt || "";
+      document.getElementById("timeoutInput").value = t.timeout_seconds || 180;
+      document.getElementById("maxRetriesInput").value = t.max_retries || 0;
+      document.getElementById("gateCommandsInput").value = (t.gate_commands || []).join(", ");
+      mountedSkills = (p.mounted_skills || []).map(name => ({ name, path: "" }));
+      renderMountedSkills();
+      showToast(`已克隆 ${taskId} 到派单台`);
+    }
+
+    async function speakTaskOutput(taskId) {
+      try {
+        const data = await api(`/api/tasks/${encodeURIComponent(taskId)}/output`);
+        const firstText = (data.outputs && data.outputs[0] && data.outputs[0].content) || data.error_message || "该任务暂无文本输出";
+        speakText(firstText);
+        showToast("正在语音朗读结果...");
+      } catch (err) {
+        showToast("朗读失败: " + err.message);
+      }
+    }
+
+    function renderCard(t) {
+      const isAgy = t.assigned_agent_id === "agy";
+      const p = t.parameters || {};
+      const depsHtml = (t.dependencies || []).map(d => `<span class="chip">← ${esc(d)}</span>`).join("");
+      const modelChip = p.model ? `<span class="chip model">${esc(p.model)}</span>` : "";
+      const effortChip = p.effort ? `<span class="chip">${esc(p.effort)}</span>` : "";
+      const modeVal = p.agy_exec_mode || p.zcode_mode || p.permission_mode || p.gemini_mode || "";
+      const modeChip = modeVal ? `<span class="chip">${esc(modeVal)}</span>` : "";
+      const convId = p.conversation_id ? `<span class="chip">conv:${esc(p.conversation_id.slice(0,8))}</span>` : "";
+      const wtChip = t.use_worktree ? `<span class="chip">worktree</span>` : "";
+      const fbChip = p.fallback_agent ? `<span class="chip">fb:${esc(p.fallback_agent)}</span>` : "";
+      const attChip = (p.attachments && p.attachments.length) ? `<span class="chip">📎 ${p.attachments.length}</span>` : "";
+      const skillChips = (p.mounted_skills || []).map(s => `<span class="chip skill">⚡ ${esc(s)}</span>`).join("");
+      const errHtml = t.error_message ? `<div class="card-err">${esc(t.error_message)}</div>` : "";
+      const mediaList = t.media_files || [];
+      const mediaHtml = mediaList.length
+        ? `<div class="card-media">${mediaList.map(mp => {
+            const url = `/api/artifact-file?path=${encodeURIComponent(mp)}`;
+            const fname = mp.split(/[\\/]/).pop();
+            return `<img class="card-thumb" src="${url}" alt="${esc(fname)}" title="点击放大: ${esc(mp)}" onclick="openImageLightbox('${url}', '${esc(mp)}')" />`;
+          }).join("")}</div>`
+        : "";
+
+      let actions = "";
+      if (t.status === "waiting_approval") {
+        actions += `<button class="sm ok" onclick="approveTask('${esc(t.task_id)}', true)">✓ 批准放行</button>`;
+        actions += `<button class="sm danger" onclick="approveTask('${esc(t.task_id)}', false)">✕ 驳回</button>`;
+      } else if (t.status === "running") {
+        actions += `<button class="sm danger" onclick="interruptTask('${esc(t.task_id)}')">⏹ 强停</button>`;
+      }
+      if (t.artifacts && t.artifacts.length > 0) {
+        actions += `<button class="sm" onclick="viewTaskOutput('${esc(t.task_id)}')">📄 产物</button>`;
+        actions += `<button class="sm" onclick="speakTaskOutput('${esc(t.task_id)}')" title="语音朗读输出">🔊</button>`;
+      }
+      if (t.status === "completed" || t.status === "failed") {
+        actions += `<button class="sm" onclick="followUpTask('${esc(t.task_id)}')" title="基于此任务多轮追问">💬 追问</button>`;
+        actions += `<button class="sm" onclick="cloneTaskToForm('${esc(t.task_id)}')" title="克隆重跑">🔁</button>`;
+      } else {
+        actions += `<button class="sm" onclick="addDep('${esc(t.task_id)}')" title="串联下游任务">＋下游</button>`;
+      }
+
+      return `
+        <div class="card status-${esc(t.status)}">
+          <div class="card-top">
+            <span class="agent-tag ${isAgy ? 'agy' : ''}">${esc(t.assigned_agent_id)}</span>
+            <span class="task-id">${esc(t.task_id)} · ${esc(t.status)}</span>
+          </div>
+          <div class="card-goal">${esc(t.goal)}</div>
+          <div class="card-meta">${modelChip}${effortChip}${modeChip}${depsHtml}${convId}${wtChip}${fbChip}${attChip}${skillChips}</div>
+          ${mediaHtml}
+          ${errHtml}
+          <div class="card-actions">${actions}</div>
+        </div>
+      `;
+    }
+
+    function renderKanban() {
+      const pending = [], approval = [], running = [], done = [];
+      for (const t of (state.tasks || [])) {
+        if (t.status === "pending") pending.push(t);
+        else if (t.status === "waiting_approval") approval.push(t);
+        else if (t.status === "running") running.push(t);
+        else done.push(t);
+      }
+      document.getElementById("cntPending").textContent = pending.length;
+      document.getElementById("cntApproval").textContent = approval.length;
+      document.getElementById("cntRunning").textContent = running.length;
+      document.getElementById("cntDone").textContent = done.length;
+
+      document.getElementById("colPending").innerHTML = pending.map(renderCard).join("");
+      document.getElementById("colApproval").innerHTML = approval.map(renderCard).join("");
+      document.getElementById("colRunning").innerHTML = running.map(renderCard).join("");
+      document.getElementById("colDone").innerHTML = done.slice().reverse().map(renderCard).join("");
+    }
+
+    function renderEvents() {
+      const kw = (document.getElementById("eventFilter").value || "").trim().toLowerCase();
+      const filtered = liveEvents.filter(ev => {
+        if (!kw) return true;
+        return `${ev.task_id} ${ev.agent_id} ${ev.event_type} ${ev.raw_payload}`.toLowerCase().includes(kw);
+      });
+      const listEl = document.getElementById("eventList");
+      listEl.innerHTML = filtered.slice(-100).reverse().map(ev => {
+        const ts = ev.timestamp ? new Date(ev.timestamp * 1000).toLocaleTimeString() : "";
+        return `
+          <div class="ev-item">
+            <div class="ev-head">
+              <span><span class="ev-type-${esc(ev.event_type)}">[${esc(ev.event_type)}]</span> ${esc(ev.agent_id || "")} · ${esc(ev.task_id)}</span>
+              <span>${esc(ts)}</span>
+            </div>
+            <div>${esc(ev.raw_payload)}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function clearEvents() {
+      liveEvents = [];
+      renderEvents();
+    }
+
+    function renderBrainSessions() {
+      const el = document.getElementById("brainList");
+      const sessions = state.brain_sessions || [];
+      if (!sessions.length) {
+        el.innerHTML = `<div class="ev-item">未发现 <code>~/.gemini/antigravity/brain</code> 会话记录</div>`;
+        return;
+      }
+      el.innerHTML = sessions.map(s => `
+        <div class="brain-card">
+          <div class="brain-title">${esc(s.title)}</div>
+          <div class="brain-sub">${esc(s.conversation_id)} · ${s.step_count} steps · ${(s.total_input_tokens + s.total_output_tokens).toLocaleString()} tok</div>
+          <div class="card-actions">
+            <button class="sm" onclick="inspectBrain('${esc(s.conversation_id)}')">👁 查看轨迹</button>
+            <button class="sm primary" onclick="resumeBrainInForm('${esc(s.conversation_id)}')">🔗 在看板续接</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function resumeBrainInForm(convId) {
+      document.getElementById("directAgent").value = "agy";
+      onAgentSelectChange();
+      document.getElementById("agyMode").value = "resume";
+      document.getElementById("agyConvId").value = convId;
+      switchLeftTab("direct");
+      document.getElementById("directGoal").focus();
+      showToast(`已选中桌面会话 ${convId.slice(0, 8)}，请输入续接指令`);
+    }
+
+    async function inspectBrain(convId) {
+      try {
+        const data = await api(`/api/brain/${encodeURIComponent(convId)}`);
+        document.getElementById("modalTitle").textContent = `Antigravity 会话轨迹 · ${convId}`;
+        const html = (data.steps || []).map(st => {
+          const tcs = (st.tool_calls || []).map(c => c.name || JSON.stringify(c)).join(", ");
+          return `
+            <div class="ev-item" style="margin-bottom:8px">
+              <div class="ev-head">
+                <span>#${st.step_index} · ${esc(st.source)} · ${esc(st.type)}</span>
+                <span>${esc(st.created_at)}</span>
+              </div>
+              ${st.thinking ? `<details><summary style="cursor:pointer;color:#c084fc">Thinking (${st.thinking.length} chars)</summary><pre class="code-out">${esc(st.thinking)}</pre></details>` : ""}
+              ${tcs ? `<div style="color:#38bdf8;font-family:var(--mono);font-size:11px;margin:4px 0">Tools: ${esc(tcs)}</div>` : ""}
+              ${st.content ? `<pre class="code-out" style="margin-top:4px">${esc(st.content)}</pre>` : ""}
+            </div>
+          `;
+        }).join("");
+        document.getElementById("modalBody").innerHTML = html || "<p>暂无轨迹步骤</p>";
+        document.getElementById("modalBackdrop").classList.add("open");
+      } catch (err) {
+        showToast("读取会话失败: " + err.message);
+      }
+    }
+
+    function openImageLightbox(url, fullPath) {
+      const fname = (fullPath || "").split(/[\\/]/).pop() || "图片产物";
+      document.getElementById("modalTitle").textContent = `🖼️ 图片预览 · ${fname}`;
+      document.getElementById("modalBody").innerHTML = `
+        <img class="lightbox-img" src="${url}" alt="${esc(fname)}" />
+        <div style="font-family:var(--mono);font-size:11px;color:var(--muted);word-break:break-all">${esc(fullPath || "")}</div>
+      `;
+      document.getElementById("modalBackdrop").classList.add("open");
+    }
+
+    let lastDiffData = null;
+    let lastDiffLines = [];
+
+    async function openGitDiff() {
+      const wd = (document.getElementById("globalWorkDir").value || state.working_dir || "").trim();
+      try {
+        const data = await api(`/api/git-diff?working_dir=${encodeURIComponent(wd)}`);
+        lastDiffData = data;
+        document.getElementById("modalTitle").textContent = `🔀 Git Diff · ${data.branch || "非 Git 仓库"} (点击任意行写批注打回修改)`;
+        if (!data.is_git_repo) {
+          document.getElementById("modalBody").innerHTML = `<pre class="code-out">${esc(data.diff || "当前目录不是 Git 仓库")}</pre>`;
+          document.getElementById("modalBackdrop").classList.add("open");
+          return;
+        }
+        const filesHtml = (data.status_lines || []).length
+          ? `<div class="diff-file-list">${data.status_lines.map(l => `<span class="diff-file-chip">${esc(l)}</span>`).join("")}</div>`
+          : `<div style="color:var(--muted);margin-bottom:10px">工作区干净，暂无未提交改动。</div>`;
+        lastDiffLines = (data.diff || "").split("\n");
+        let curFile = "";
+        const diffHtml = lastDiffLines.map((line, idx) => {
+          if (line.startsWith("+++ b/")) curFile = line.slice(6);
+          else if (line.startsWith("diff --git ")) {
+            const parts = line.split(" b/");
+            if (parts[1]) curFile = parts[1];
+          }
+          let cls = "diff-line";
+          if (line.startsWith("+") && !line.startsWith("+++")) cls += " diff-add";
+          else if (line.startsWith("-") && !line.startsWith("---")) cls += " diff-del";
+          else if (line.startsWith("@@")) cls += " diff-hunk";
+          return `<div class="${cls}" data-idx="${idx}" data-file="${esc(curFile)}" onclick="openDiffInlineComment(${idx}, '${esc(curFile)}')">${esc(line)}</div><div id="diffCommentSlot_${idx}"></div>`;
+        }).join("");
+        const truncNote = data.truncated ? `<div style="color:var(--warn);margin-top:8px">⚠ Diff 过长，已截断前 60,000 字符。</div>` : "";
+        document.getElementById("modalBody").innerHTML = `
+          <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:8px">目录: ${esc(data.working_dir)} · 提示：点击任意 Diff 行可写行内批注并一键打回修改</div>
+          ${filesHtml}
+          ${data.diff ? `<div class="diff-view">${diffHtml}</div>` : ""}
+          ${truncNote}
+        `;
+        document.getElementById("modalBackdrop").classList.add("open");
+      } catch (err) {
+        showToast("读取 Git Diff 失败: " + err.message);
+      }
+    }
+
+    function openDiffInlineComment(lineIdx, filePath) {
+      document.querySelectorAll("[id^='diffCommentSlot_']").forEach(el => { el.innerHTML = ""; });
+      const slot = document.getElementById(`diffCommentSlot_${lineIdx}`);
+      if (!slot) return;
+      const defaultAgent = (document.getElementById("directAgent") && document.getElementById("directAgent").value) || "agy";
+      slot.innerHTML = `
+        <div class="diff-comment-box" onclick="event.stopPropagation()">
+          <div style="font-size:11px;color:var(--accent);font-weight:700">💬 行内批注打回 · ${esc(filePath || "workspace")} (Line #${lineIdx + 1})</div>
+          <textarea id="diffReviewComment" style="min-height:48px" placeholder="写明需要修改的问题，如：这里缺少空指针校验，请补充并重跑测试..."></textarea>
+          <div class="inline-row">
+            <select id="diffReviewAgent" style="width:140px">
+              <option value="agy" ${defaultAgent === "agy" ? "selected" : ""}>agy</option>
+              <option value="qoder" ${defaultAgent === "qoder" ? "selected" : ""}>qoder</option>
+              <option value="workbuddy" ${defaultAgent === "workbuddy" ? "selected" : ""}>workbuddy</option>
+              <option value="zcode" ${defaultAgent === "zcode" ? "selected" : ""}>zcode</option>
+              <option value="hermes" ${defaultAgent === "hermes" ? "selected" : ""}>hermes</option>
+              <option value="gemini" ${defaultAgent === "gemini" ? "selected" : ""}>gemini</option>
+            </select>
+            <button class="sm primary" onclick="submitDiffReviewFix(${lineIdx}, '${esc(filePath)}')">🚀 一键打回修改</button>
+            <button class="sm" onclick="document.getElementById('diffCommentSlot_${lineIdx}').innerHTML=''">取消</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("diffReviewComment").focus();
+    }
+
+    async function submitDiffReviewFix(lineIdx, filePath) {
+      const comment = (document.getElementById("diffReviewComment").value || "").trim();
+      if (!comment) { showToast("请先输入批注意见"); return; }
+      const agentId = document.getElementById("diffReviewAgent").value;
+      const snippet = lastDiffLines.slice(Math.max(0, lineIdx - 4), Math.min(lastDiffLines.length, lineIdx + 5)).join("\n");
+      const goal = `Please fix the code review issue in \`${filePath || "workspace"}\`:\n\nReview Comment:\n${comment}\n\nDiff Context:\n\`\`\`diff\n${snippet}\n\`\`\``;
+      try {
+        const res = await api("/api/tasks", "POST", {
+          assigned_agent_id: agentId,
+          goal,
+          working_dir: (lastDiffData && lastDiffData.working_dir) || state.working_dir,
+          auto_run: true,
+        });
+        closeModal();
+        showToast(`已打回给 ${agentId} 修改 (${res.task.task_id})`);
+        await refreshState();
+      } catch (err) {
+        showToast("打回派单失败: " + err.message);
+      }
+    }
+
+    async function viewTaskOutput(taskId) {
+      try {
+        const data = await api(`/api/tasks/${encodeURIComponent(taskId)}/output`);
+        const taskObj = (state.tasks || []).find(x => x.task_id === taskId);
+        const mediaHtml = (taskObj && taskObj.media_files && taskObj.media_files.length)
+          ? `<div style="margin-bottom:14px">${taskObj.media_files.map(mp => {
+              const url = `/api/artifact-file?path=${encodeURIComponent(mp)}`;
+              return `<img class="lightbox-img" src="${url}" alt="${esc(mp)}" /><div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:8px">${esc(mp)}</div>`;
+            }).join("")}</div>`
+          : "";
+        document.getElementById("modalTitle").textContent = `交付产物 · ${taskId} (${data.status})`;
+        const html = (data.outputs || []).map(o => `
+          <div style="margin-bottom:14px">
+            <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:4px">
+              ${esc(o.name)} · SHA-256: ${esc((o.content_hash || "").slice(0, 16))}... · ${esc(o.uri)}
+            </div>
+            <pre class="code-out">${esc(o.content || "(二进制或空内容)")}</pre>
+          </div>
+        `).join("");
+        document.getElementById("modalBody").innerHTML = (mediaHtml + html) || "<p>暂无输出文件</p>";
+        document.getElementById("modalBackdrop").classList.add("open");
+      } catch (err) {
+        showToast("读取产物失败: " + err.message);
+      }
+    }
+
+    function closeModal() {
+      document.getElementById("modalBackdrop").classList.remove("open");
+    }
+
+    async function submitDirectTask() {
+      const agentId = document.getElementById("directAgent").value;
+      const goal = document.getElementById("directGoal").value.trim();
+      if (!goal) { showToast("请先输入任务指令"); return; }
+
+      const deps = document.getElementById("directDeps").value
+        .split(",").map(s => s.trim()).filter(Boolean);
+      const attachments = document.getElementById("attachmentsInput").value
+        .split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+      const workDir = document.getElementById("globalWorkDir").value.trim();
+
+      const parameters = {};
+      const hasModelSupport = ["agy", "workbuddy", "qoder", "gemini", "hermes"].includes(agentId);
+      const selectedModel = document.getElementById("modelSelect").value;
+      const modelVal = hasModelSupport
+        ? (selectedModel === "__custom__" ? document.getElementById("customModelInput").value.trim() : selectedModel)
+        : "";
+      if (modelVal) parameters.model = modelVal;
+
+      if (["agy", "hermes", "workbuddy", "qoder"].includes(agentId)) {
+        const effort = document.getElementById("effortSelect").value;
+        if (effort) parameters.effort = effort;
+      }
+
+      const execMode = document.getElementById("execModeSelect").value;
+      if (agentId === "agy") {
+        parameters.agy_mode = document.getElementById("agyMode").value;
+        if (execMode) parameters.agy_exec_mode = execMode;
+      } else if (agentId === "zcode") {
+        if (execMode) parameters.zcode_mode = execMode;
+      } else if (agentId === "workbuddy" || agentId === "qoder") {
+        if (execMode) parameters.permission_mode = execMode;
+      } else if (agentId === "gemini") {
+        if (execMode && execMode !== "default") parameters.gemini_mode = execMode;
+      }
+
+      if (["agy", "workbuddy", "qoder"].includes(agentId)) {
+        const addDirs = document.getElementById("addDirsInput").value.trim();
+        if (addDirs) parameters.add_dirs = addDirs.split(",").map(s => s.trim()).filter(Boolean);
+      }
+
+      if (agentId === "qoder") {
+        const thinking = document.getElementById("qoderThinkingSelect").value;
+        if (thinking) parameters.thinking = thinking;
+      }
+      if (agentId === "workbuddy") {
+        const maxTurns = parseInt(document.getElementById("workbuddyMaxTurnsInput").value, 10);
+        if (!Number.isNaN(maxTurns) && maxTurns > 0) parameters.max_turns = maxTurns;
+      }
+
+      const sysPrompt = document.getElementById("systemPromptInput").value.trim();
+      if (sysPrompt) parameters.system_prompt = sysPrompt;
+
+      const convId = document.getElementById("agyConvId").value.trim();
+      if (convId) parameters.conversation_id = convId;
+      if (document.getElementById("continueLastCheck").checked) parameters.continue_last = true;
+
+      const timeoutSec = parseInt(document.getElementById("timeoutInput").value, 10) || 180;
+      const maxRetries = parseInt(document.getElementById("maxRetriesInput").value, 10) || 0;
+      const gateCommands = document.getElementById("gateCommandsInput").value
+        .split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+
+      try {
+        const res = await api("/api/tasks", "POST", {
+          assigned_agent_id: agentId,
+          goal,
+          working_dir: workDir || undefined,
+          dependencies: deps,
+          attachments,
+          mounted_skills: mountedSkills,
+          fallback_agent: document.getElementById("directFallback").value || undefined,
+          use_worktree: document.getElementById("directWorktree").checked,
+          requires_approval: document.getElementById("directApproval").checked,
+          auto_run: document.getElementById("directAutoRun").checked,
+          timeout_seconds: timeoutSec,
+          max_retries: maxRetries,
+          gate_commands: gateCommands,
+          parameters,
+        });
+        document.getElementById("directGoal").value = "";
+        showToast(`已派发 ${res.task.task_id} -> ${agentId}`);
+        await refreshState();
+      } catch (err) {
+        showToast("派单失败: " + err.message);
+      }
+    }
+
+    async function submitForemanPlan() {
+      const objective = document.getElementById("planObjective").value.trim();
+      if (!objective) { showToast("请先输入业务目标"); return; }
+      const workDir = document.getElementById("globalWorkDir").value.trim();
+      try {
+        showToast("正在生成多 Agent DAG...");
+        const res = await api("/api/plan", "POST", {
+          objective,
+          working_dir: workDir || undefined,
+          foreman_agent: document.getElementById("foremanAgent").value,
+          requires_approval: document.getElementById("planApproval").checked,
+          use_worktree: document.getElementById("planWorktree").checked,
+          auto_run: document.getElementById("planAutoRun").checked,
+        });
+        document.getElementById("planObjective").value = "";
+        showToast(`已生成 ${res.tasks.length} 个任务 (主脑: ${res.planner_used})`);
+        await refreshState();
+      } catch (err) {
+        showToast("拆单失败: " + err.message);
+      }
+    }
+
+    async function approveTask(taskId, approved) {
+      try {
+        await api(`/api/tasks/${encodeURIComponent(taskId)}/approve`, "POST", {
+          approved,
+          comment: approved ? "Approved in Mission Control" : "Rejected in Mission Control",
+          auto_run: true,
+        });
+        showToast(approved ? `已批准 ${taskId}` : `已驳回 ${taskId}`);
+        await refreshState();
+      } catch (err) {
+        showToast("审批操作失败: " + err.message);
+      }
+    }
+
+    async function interruptTask(taskId) {
+      try {
+        await api(`/api/tasks/${encodeURIComponent(taskId)}/interrupt`, "POST", {});
+        showToast(`已中断 ${taskId}`);
+        await refreshState();
+      } catch (err) {
+        showToast("中断失败: " + err.message);
+      }
+    }
+
+    async function runReadyTasks() {
+      try {
+        const res = await api("/api/run", "POST", {});
+        showToast(`触发执行 ${res.launched.length} 个就绪任务`);
+        await refreshState();
+      } catch (err) {
+        showToast("启动失败: " + err.message);
+      }
+    }
+
+    async function clearFinishedTasks() {
+      try {
+        const res = await api("/api/tasks/clear", "POST", {});
+        showToast(`已清理 ${res.cleared} 个已完结任务`);
+        await refreshState();
+      } catch (err) {
+        showToast("清理失败: " + err.message);
+      }
+    }
+
+    function connectSSE() {
+      const es = new EventSource("/api/events");
+      es.addEventListener("agent_event", (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          liveEvents.push(ev);
+          if (liveEvents.length > 300) liveEvents = liveEvents.slice(-300);
+          renderEvents();
+          if (document.getElementById("ttsToggle").checked) {
+            if (ev.metadata && ev.metadata.approval_required) {
+              speakText(`任务 ${ev.task_id} 等待你审批`);
+            } else if (ev.event_type === "completed") {
+              speakText(`${ev.agent_id || ""} 任务 ${ev.task_id} 已完成`);
+            } else if (ev.event_type === "error") {
+              speakText(`${ev.agent_id || ""} 任务 ${ev.task_id} 出错了`);
+            }
+          }
+        } catch (_) {}
+      });
+      es.addEventListener("state_sync", () => {
+        refreshState();
+      });
+      es.addEventListener("terminal_output", (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          const terms = state.terminals || [];
+          const hit = terms.find(x => x.session_id === d.session_id);
+          if (hit) {
+            hit.output = (hit.output || "") + (d.chunk || "");
+            if (d.exited) hit.running = false;
+            renderTerminalView();
+          } else {
+            refreshState();
+          }
+        } catch (_) {}
+      });
+      es.onerror = () => {
+        // EventSource reconnects automatically
+      };
+    }
+
+    function renderFacts() {
+      const el = document.getElementById("factsList");
+      if (!el) return;
+      const facts = (state.facts || []).slice().reverse();
+      if (!facts.length) {
+        el.innerHTML = `<div class="ev-item">暂无公共事实，写入后将自动同步给所有任务。</div>`;
+        return;
+      }
+      el.innerHTML = facts.map(f => `
+        <div class="fact-item">
+          <div class="ev-head">
+            <span>[${esc(f.source_agent)}] · ${esc(f.fact_id)}</span>
+            <span>${f.timestamp ? new Date(f.timestamp * 1000).toLocaleTimeString() : ""}</span>
+          </div>
+          <div style="color:var(--text);white-space:pre-wrap">${esc(f.content)}</div>
+          <div class="card-actions">
+            <button class="sm" onclick="editFactPrompt('${esc(f.fact_id)}')">✎ 编辑</button>
+            <button class="sm danger" onclick="deleteFact('${esc(f.fact_id)}')">✕ 删除</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function addFact() {
+      const inp = document.getElementById("newFactInput");
+      const content = inp.value.trim();
+      if (!content) return;
+      try {
+        await api("/api/facts", "POST", { content, source_agent: "human" });
+        inp.value = "";
+        showToast("已写入公共黑板");
+        await refreshState();
+      } catch (err) {
+        showToast("写入失败: " + err.message);
+      }
+    }
+
+    async function editFactPrompt(factId) {
+      const hit = (state.facts || []).find(f => f.fact_id === factId);
+      const next = window.prompt("修改共享事实内容：", hit ? hit.content : "");
+      if (next === null || !next.trim()) return;
+      try {
+        await api(`/api/facts/${encodeURIComponent(factId)}`, "PUT", { content: next.trim() });
+        showToast("已更新黑板事实");
+        await refreshState();
+      } catch (err) {
+        showToast("更新失败: " + err.message);
+      }
+    }
+
+    async function deleteFact(factId) {
+      try {
+        await api(`/api/facts/${encodeURIComponent(factId)}`, "DELETE");
+        showToast("已删除黑板条目");
+        await refreshState();
+      } catch (err) {
+        showToast("删除失败: " + err.message);
+      }
+    }
+
+    function renderSchedules() {
+      const el = document.getElementById("schedulesList");
+      if (!el) return;
+      const list = state.schedules || [];
+      if (!list.length) {
+        el.innerHTML = `<div class="ev-item">暂无定时巡检任务</div>`;
+        return;
+      }
+      el.innerHTML = list.map(s => `
+        <div class="sched-item">
+          <div class="ev-head">
+            <span>${s.enabled ? "🟢" : "⏸️"} ${esc(s.name)} (${esc(s.agent_id)})</span>
+            <span>每 ${s.interval_seconds}s · 已跑 ${s.run_count || 0} 次</span>
+          </div>
+          <div style="color:var(--text)">${esc(s.goal)}</div>
+          <div class="card-actions">
+            <button class="sm primary" onclick="runScheduleNow('${esc(s.schedule_id)}')">▶ 立即跑一次</button>
+            <button class="sm" onclick="toggleSchedule('${esc(s.schedule_id)}')">${s.enabled ? "暂停" : "启用"}</button>
+            <button class="sm danger" onclick="deleteSchedule('${esc(s.schedule_id)}')">删除</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function createSchedule() {
+      const goal = document.getElementById("schedGoal").value.trim();
+      if (!goal) { showToast("请输入巡检指令"); return; }
+      const name = document.getElementById("schedName").value.trim() || goal.slice(0, 24);
+      const workDir = document.getElementById("globalWorkDir").value.trim();
+      try {
+        await api("/api/schedules", "POST", {
+          name,
+          agent_id: document.getElementById("schedAgent").value,
+          interval_seconds: parseInt(document.getElementById("schedInterval").value, 10) || 3600,
+          goal,
+          working_dir: workDir || undefined,
+        });
+        document.getElementById("schedGoal").value = "";
+        document.getElementById("schedName").value = "";
+        showToast("已创建定时巡检");
+        await refreshState();
+      } catch (err) {
+        showToast("创建失败: " + err.message);
+      }
+    }
+
+    async function toggleSchedule(sid) {
+      try {
+        await api(`/api/schedules/${encodeURIComponent(sid)}/toggle`, "POST", {});
+        await refreshState();
+      } catch (err) {
+        showToast("切换失败: " + err.message);
+      }
+    }
+
+    async function runScheduleNow(sid) {
+      try {
+        const res = await api(`/api/schedules/${encodeURIComponent(sid)}/run`, "POST", {});
+        showToast(`已触发巡检任务 ${res.task.task_id}`);
+        await refreshState();
+      } catch (err) {
+        showToast("触发失败: " + err.message);
+      }
+    }
+
+    async function deleteSchedule(sid) {
+      try {
+        await api(`/api/schedules/${encodeURIComponent(sid)}`, "DELETE");
+        await refreshState();
+      } catch (err) {
+        showToast("删除失败: " + err.message);
+      }
+    }
+
+    function renderTerminalView() {
+      const sel = document.getElementById("termSessionSelect");
+      const vp = document.getElementById("termViewport");
+      if (!sel || !vp) return;
+      const terms = state.terminals || [];
+      const prev = sel.value;
+      if (!terms.length) {
+        sel.innerHTML = `<option value="">(无活动终端)</option>`;
+        vp.textContent = "未启动交互终端，点击上方“▶ 启动”即可在当前工作目录打开实时会话。";
+        return;
+      }
+      sel.innerHTML = terms.map(t => `<option value="${esc(t.session_id)}">${t.running ? "🟢" : "⚫"} ${esc(t.session_id)} · ${esc(t.shell)}</option>`).join("");
+      if (prev && terms.some(t => t.session_id === prev)) sel.value = prev;
+      else sel.value = terms[terms.length - 1].session_id;
+      const cur = terms.find(t => t.session_id === sel.value) || terms[terms.length - 1];
+      vp.textContent = cur.output || "";
+      vp.scrollTop = vp.scrollHeight;
+    }
+
+    async function startTerminalSession() {
+      const workDir = (document.getElementById("globalWorkDir").value || state.working_dir || "").trim();
+      const shell = document.getElementById("termShellSelect").value;
+      const command = document.getElementById("termCustomCmd").value.trim();
+      try {
+        const res = await api("/api/terminal/start", "POST", { shell, command, working_dir: workDir });
+        state.terminals = state.terminals || [];
+        state.terminals.push(res.terminal);
+        document.getElementById("termSessionSelect").value = res.terminal.session_id;
+        renderTerminalView();
+        showToast(`已启动终端 ${res.terminal.session_id}`);
+      } catch (err) {
+        showToast("启动终端失败: " + err.message);
+      }
+    }
+
+    async function sendTerminalInput() {
+      const sid = document.getElementById("termSessionSelect").value;
+      const inp = document.getElementById("termInput");
+      const text = inp.value;
+      if (!sid) { showToast("请先启动一个终端会话"); return; }
+      try {
+        await api(`/api/terminal/${encodeURIComponent(sid)}/input`, "POST", { text, append_newline: true });
+        inp.value = "";
+      } catch (err) {
+        showToast("发送失败: " + err.message);
+      }
+    }
+
+    async function stopActiveTerminal() {
+      const sid = document.getElementById("termSessionSelect").value;
+      if (!sid) return;
+      try {
+        await api(`/api/terminal/${encodeURIComponent(sid)}/stop`, "POST", {});
+        showToast(`已停止终端 ${sid}`);
+        await refreshState();
+      } catch (err) {
+        showToast("停止失败: " + err.message);
+      }
+    }
+
+    onAgentSelectChange();
+    refreshState();
+    connectSSE();
+    setInterval(refreshState, 8000);
+  </script>
+</body>
+</html>
