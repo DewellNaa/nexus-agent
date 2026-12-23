@@ -31,7 +31,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Optional extra directories to search for agent binaries.",
-                }
+                },
+                "probe": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Enable four-state deep probing (ready/unconfigured/broken/missing).",
+                },
+                "config_path": {
+                    "type": "string",
+                    "description": "Optional explicit nexus.toml path including custom agents.",
+                },
             },
         },
     },
@@ -106,11 +115,19 @@ def _tool_result(payload: Any, is_error: bool = False) -> dict[str, Any]:
 async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "nexus_doctor":
         extra = arguments.get("extra_bin_dirs") or []
+        probe = bool(arguments.get("probe", False))
+        config_path = arguments.get("config_path")
+        if probe:
+            from nexus_agent.diagnostics import discover_agents_with_probe
+
+            agents = await discover_agents_with_probe(extra_bin_dirs=extra, config_path=config_path, probe=True)
+        else:
+            agents = discover_local_agents(extra_bin_dirs=extra)
         return _tool_result(
             {
                 "version": __version__,
                 "python": sys.version.split()[0],
-                "agents": discover_local_agents(extra_bin_dirs=extra),
+                "agents": agents,
             }
         )
 

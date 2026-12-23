@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import inspect
+import json
 import os
 import shutil
 import sqlite3
@@ -299,6 +300,9 @@ def main() -> None:
         default=[],
         help="Additional directory to scan for desktop/CLI agent wrappers",
     )
+    doctor_parser.add_argument("--probe", action="store_true", help="Enable four-state deep probing")
+    doctor_parser.add_argument("--json", action="store_true", help="Output JSON diagnostic report")
+    doctor_parser.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
 
     # Command: plan
     plan_parser = subparsers.add_parser("plan", help="Compile a natural language objective into a task DAG")
@@ -381,14 +385,38 @@ def main() -> None:
         sys.exit(0)
 
     if args.command == "doctor":
+        from nexus_agent.diagnostics import (
+            STATUS_MARKERS,
+            build_doctor_report,
+            discover_agents_with_probe,
+        )
+
+        entries = asyncio.run(
+            discover_agents_with_probe(
+                extra_bin_dirs=args.bin_dir,
+                config_path=args.config,
+                probe=args.probe,
+            )
+        )
+        if args.json:
+            print(json.dumps(build_doctor_report(entries), indent=2, ensure_ascii=False))
+            sys.exit(0)
         print(f"NexusAgent Doctor v{__version__}")
         print(f"Python: {sys.version.split()[0]} ({sys.executable})")
         print(f"SQLite: {sqlite3.sqlite_version}")
         print("\nLocal Agent CLI Discovery:")
-        for item in discover_local_agents(extra_bin_dirs=args.bin_dir):
-            marker = "[OK]" if item["status"] == "ready" else "[--]"
+        for item in entries:
+            marker = STATUS_MARKERS.get(item["status"], "[--]")
             loc = item["path"] or "not found in PATH"
-            print(f"  {marker} {item['name']:10s} ({item['label']}): {loc}")
+            extras = []
+            if item.get("version"):
+                extras.append(f"v{item['version']}")
+            if item.get("detail"):
+                extras.append(item["detail"])
+            if item.get("hint"):
+                extras.append(f"Hint: {item['hint']}")
+            suffix = " | " + " | ".join(extras) if extras else ""
+            print(f"  {marker} {item['name']:10s} ({item['label']}): {loc}{suffix}")
         sys.exit(0)
 
     if args.command == "run":
