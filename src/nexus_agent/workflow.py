@@ -133,8 +133,17 @@ def validate_workflow_spec(spec: WorkflowSpec, config_path: str | None = None) -
             errors.append(f"Cyclic dependency detected in DAG: {', '.join(sorted(cycle))}")
 
     for agent_name in sorted(agents_to_check):
+        template = next(
+            (t.command_template for t in spec.tasks if t.agent == agent_name and t.command_template),
+            None,
+        )
         try:
-            build_driver_preset(agent_name, working_dir=spec.working_dir, config_path=config_path)
+            build_driver_preset(
+                agent_name,
+                command_template=template,
+                working_dir=spec.working_dir,
+                config_path=config_path,
+            )
         except (ValueError, OSError) as exc:
             errors.append(f"Agent '{agent_name}' cannot be resolved: {exc}")
 
@@ -229,7 +238,6 @@ async def execute_workflow(
             driver_key = driver.agent_id
             if driver_key in drivers_to_register and drivers_to_register[driver_key] is not driver:
                 driver_key = f"{task.agent}__{task.id}"
-                driver.manifest.agent_id = driver_key
             drivers_to_register[driver_key] = driver
             agent_labels[task.id] = task.agent
             gate_cmds = task.gate_commands if task.gate_commands is not None else list(spec.default_gate_commands)
@@ -298,8 +306,8 @@ async def execute_workflow(
         event_listener=_collect_event,
         worktree_sandbox=sandbox,
     )
-    for driver in drivers_to_register.values():
-        orch.register_driver(driver)
+    for key, driver in drivers_to_register.items():
+        orch.drivers[key] = driver
     for node in nodes:
         orch.submit_task(node)
 
