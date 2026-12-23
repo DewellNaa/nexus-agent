@@ -1,0 +1,26 @@
+# 3-node DAG workflow: implementation -> parallel test & review
+# Run: nexus-agent workflow validate examples/workflow.example.toml
+#      nexus-agent workflow run examples/workflow.example.toml --working-dir <repo_dir> --db nexus.db
+
+name = "implement_test_review"
+mode = "dag"
+# working_dir = "."
+use_worktree = false
+# default_gate_commands = ["pytest -q"]
+
+[[tasks]]
+id = "t1_implement"
+agent = "claude"
+goal = "Implement the requested feature in the target repository and summarize changed files."
+
+[[tasks]]
+id = "t2_test"
+agent = "codex"
+goal = "Write and run unit tests covering the newly implemented feature."
+depends_on = ["t1_implement"]
+
+[[tasks]]
+id = "t3_review"
+agent = "hermes"
+goal = "Review the implementation for correctness, security, and maintainability."
+depends_on = ["t1_implement"]

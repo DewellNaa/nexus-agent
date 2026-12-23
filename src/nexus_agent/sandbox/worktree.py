@@ -22,6 +22,7 @@ class MergeGateResult(BaseModel):
     merged: bool
     commit_sha: str | None = None
     gate_logs: list[str] = Field(default_factory=list)
+    diff_stat: str = ""
     summary: str = ""
 
 
@@ -123,8 +124,9 @@ class GitWorktreeSandbox:
         task_id: str,
         commit_message: str | None = None,
         verify_commands: list[str] | None = None,
+        auto_merge: bool = True,
     ) -> MergeGateResult:
-        """Commit dirty worktree changes, verify gates, and serialize merge into base branch."""
+        """Commit dirty worktree changes, verify gates, and optionally merge into base branch."""
         meta = self._active_worktrees.get(task_id)
         if not meta:
             raise ValueError(f"No active worktree tracked for task '{task_id}'")
@@ -155,6 +157,8 @@ class GitWorktreeSandbox:
                     summary=f"Failed to commit worktree changes: {err}",
                 )
 
+        _, diff_stat, _ = await self._run_git("diff", "--stat", f"{base_ref}..{branch}")
+
         # Execute Merge Gate checks BEFORE acquiring merge lock / touching base repo
         gate_ok, gate_logs = await self.run_gate(wt_path, verify_commands)
         if not gate_ok:
@@ -165,7 +169,20 @@ class GitWorktreeSandbox:
                 gate_passed=False,
                 merged=False,
                 gate_logs=gate_logs,
+                diff_stat=diff_stat,
                 summary="Merge Gate verification failed; changes kept out of main branch.",
+            )
+
+        if not auto_merge:
+            return MergeGateResult(
+                task_id=task_id,
+                branch=branch,
+                worktree_path=wt_path,
+                gate_passed=True,
+                merged=False,
+                gate_logs=gate_logs,
+                diff_stat=diff_stat,
+                summary="Gate evaluated (auto_merge disabled); branch retained for review.",
             )
 
         _, ahead_str, _ = await self._run_git("rev-list", "--count", f"{base_ref}..{branch}")
@@ -177,6 +194,7 @@ class GitWorktreeSandbox:
                 gate_passed=True,
                 merged=True,
                 gate_logs=gate_logs,
+                diff_stat=diff_stat,
                 summary="No repository diff detected; nothing to merge.",
             )
 
@@ -201,6 +219,7 @@ class GitWorktreeSandbox:
                     gate_passed=True,
                     merged=False,
                     gate_logs=gate_logs,
+                    diff_stat=diff_stat,
                     summary=f"Merge conflict while integrating '{branch}'; aborted cleanly: {err}",
                 )
             _, head_sha, _ = await self._run_git("rev-parse", "HEAD")
@@ -213,6 +232,7 @@ class GitWorktreeSandbox:
             merged=True,
             commit_sha=head_sha,
             gate_logs=gate_logs,
+            diff_stat=diff_stat,
             summary=f"Gate passed and merged '{branch}' cleanly at {head_sha[:8]}.",
         )
 

@@ -126,6 +126,7 @@ class NexusOrchestrator:
 
     async def _execute_single_task(self, task_node: TaskNode) -> None:
         """Execute a single task node via its assigned driver and update state."""
+        auto_merge = bool(task_node.envelope.parameters.get("auto_merge", True))
         agent_id = task_node.assigned_agent_id
         driver = self.drivers.get(agent_id)
 
@@ -241,6 +242,7 @@ class NexusOrchestrator:
                     merge_res = await self.worktree_sandbox.merge_back(
                         task_node.task_id,
                         verify_commands=gate_cmds,
+                        auto_merge=auto_merge,
                     )
                     self._emit_event(
                         AgentEvent(
@@ -250,14 +252,14 @@ class NexusOrchestrator:
                             metadata={"merge_gate": merge_res.model_dump()},
                         )
                     )
-                    if not merge_res.gate_passed or not merge_res.merged:
+                    if not merge_res.gate_passed or (auto_merge and not merge_res.merged):
                         self._handle_task_failure(
                             task_node,
                             merge_res.summary,
                             artifacts=produced_artifacts,
                         )
                         return
-                    if merge_res.commit_sha:
+                    if merge_res.merged and merge_res.commit_sha:
                         self.ledger.record_fact(
                             content=f"Merged isolated branch '{merge_res.branch}' at {merge_res.commit_sha[:8]}",
                             source_agent=agent_id,
@@ -292,7 +294,7 @@ class NexusOrchestrator:
                     task_node.envelope.parameters["working_dir"] = prev_working_dir
                 else:
                     task_node.envelope.parameters.pop("working_dir", None)
-                await self.worktree_sandbox.cleanup(task_node.task_id)
+                await self.worktree_sandbox.cleanup(task_node.task_id, delete_branch=auto_merge)
 
     def _depends_on_waiting_approval(self, task: TaskNode, visited: set[str] | None = None) -> bool:
         """Return True if any transitive dependency is intentionally paused at WAITING_APPROVAL."""

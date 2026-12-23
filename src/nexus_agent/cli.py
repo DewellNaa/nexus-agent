@@ -275,6 +275,53 @@ async def _cmd_resume(args: argparse.Namespace) -> int:
     return 0 if all(t.status == TaskStatus.COMPLETED for t in final_ledger.tasks.values()) else 1
 
 
+async def _cmd_workflow(args: argparse.Namespace) -> int:
+    from nexus_agent.workflow import execute_workflow, load_workflow_spec, validate_workflow_spec
+
+    spec = load_workflow_spec(args.file)
+    errors = validate_workflow_spec(spec, config_path=args.config)
+    if errors:
+        print("Workflow validation FAILED:")
+        for error in errors:
+            print(f"  - {error}")
+        return 1
+    if args.workflow_action == "validate":
+        count = len(spec.tasks) if spec.mode == "dag" else len(spec.agents)
+        print(f"Workflow '{spec.name}' ({spec.mode}) is valid: {count} task(s)/agent(s)")
+        return 0
+    if args.dry_run:
+        dry = {
+            "valid": True,
+            "name": spec.name,
+            "mode": spec.mode,
+            "tasks": [t.id for t in spec.tasks] if spec.mode == "dag" else spec.agents,
+        }
+        print(json.dumps(dry, indent=2, ensure_ascii=False))
+        return 0
+
+    summary = await execute_workflow(
+        spec,
+        working_dir=args.working_dir,
+        db_path=args.db,
+        config_path=args.config,
+    )
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+    else:
+        print(f"Workflow: {summary['name']} ({summary['mode']}) | Ledger: {summary['ledger_id']}")
+        print(f"Status: {summary['status']} | Audit Chain: {'OK' if summary['audit_valid'] else 'FAILED'}")
+        for tid, detail in summary["tasks"].items():
+            suffix = f" ({detail['error']})" if detail["error"] else ""
+            print(f"  - {tid} [{detail['agent']}]: {detail['status']}{suffix}")
+        if "rankings" in summary:
+            print("\nArena Rankings:")
+            for rank in summary["rankings"]:
+                print(f"  {rank['agent']}: gate_passed={rank['gate_passed']} branch={rank['branch']}")
+            if summary.get("suggested_merge_command"):
+                print(f"Suggested merge: {summary['suggested_merge_command']}")
+    return 0 if summary["status"] == "completed" else 1
+
+
 def main() -> None:
     """CLI entry point for NexusAgent."""
     parser = argparse.ArgumentParser(
@@ -362,6 +409,20 @@ def main() -> None:
     board_parser.add_argument("--db", type=str, default="nexus_board.db", help="SQLite ledger database path")
     board_parser.add_argument("--working-dir", type=str, default=os.getcwd(), help="Default working directory for tasks")
 
+    # Command: workflow
+    workflow_parser = subparsers.add_parser("workflow", help="Validate and execute DAG/Arena workflows")
+    workflow_sub = workflow_parser.add_subparsers(dest="workflow_action", required=True)
+    wf_validate = workflow_sub.add_parser("validate", help="Validate a workflow TOML/JSON file")
+    wf_validate.add_argument("file", type=str, help="Path to workflow .toml or .json")
+    wf_validate.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
+    wf_run = workflow_sub.add_parser("run", help="Execute a workflow TOML/JSON file")
+    wf_run.add_argument("file", type=str, help="Path to workflow .toml or .json")
+    wf_run.add_argument("--working-dir", type=str, default=None, help="Override working directory")
+    wf_run.add_argument("--db", type=str, default=None, help="SQLite ledger database path")
+    wf_run.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
+    wf_run.add_argument("--dry-run", action="store_true", help="Validate and show plan without executing")
+    wf_run.add_argument("--json", action="store_true", help="Print structured JSON summary")
+
     # Command: mcp
     subparsers.add_parser("mcp", help="Run NexusAgent as an MCP stdio server (JSON-RPC 2.0)")
 
@@ -442,6 +503,9 @@ def main() -> None:
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(_serve_board())
         sys.exit(0)
+
+    if args.command == "workflow":
+        sys.exit(asyncio.run(_cmd_workflow(args)))
 
     if args.command == "mcp":
         from nexus_agent.mcp_server import serve_stdio

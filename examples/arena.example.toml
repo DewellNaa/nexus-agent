@@ -1,0 +1,11 @@
+# Arena competition: two agents implement the same goal in separate Git worktrees.
+# Each candidate runs the same Merge Gate; branches are retained for manual review.
+# Run: nexus-agent workflow validate examples/arena.example.toml
+#      nexus-agent workflow run examples/arena.example.toml --working-dir <repo_dir> --json
+
+name = "implementation_arena"
+mode = "arena"
+goal = "Implement a clean, well-tested solution for the stated requirement."
+agents = ["claude", "codex"]
+timeout_seconds = 300
+gate_commands = ["pytest -q"]
