@@ -804,7 +804,8 @@ class NexusBoardState:
         return out
 
     async def start_terminal(self, payload: dict[str, Any]) -> dict[str, Any]:
-        shell_kind = str(payload.get("shell") or "powershell").strip()
+        default_shell = "powershell" if os.name == "nt" else "bash"
+        shell_kind = str(payload.get("shell") or default_shell).strip()
         work_dir = str(payload.get("working_dir") or self.working_dir).strip()
         if not os.path.isdir(work_dir):
             raise ValueError(f"Working directory does not exist: {work_dir}")
@@ -816,6 +817,8 @@ class NexusBoardState:
             argv = ["cmd.exe", "/Q", "/K"]
         elif shell_kind == "bash":
             argv = ["bash"]
+        elif shell_kind == "sh":
+            argv = ["sh"]
         else:
             shell_kind = "powershell"
             argv = ["powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command", "-"]

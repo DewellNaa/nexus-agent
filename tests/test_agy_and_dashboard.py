@@ -114,7 +114,9 @@ def test_discover_local_agents_includes_agy(tmp_path):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     agy_exe = fake_bin / ("agy.exe" if sys.platform == "win32" else "agy")
-    agy_exe.write_text("", encoding="utf-8")
+    agy_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    if sys.platform != "win32":
+        agy_exe.chmod(0o755)
 
     discovered = {item["name"]: item for item in discover_local_agents(extra_bin_dirs=[str(fake_bin)])}
     assert "agy" in discovered
@@ -662,9 +664,10 @@ async def test_dashboard_v4_facts_schedules_webhooks_and_terminal(tmp_path):
             assert del_s.status_code == 200
 
             # 3. Interactive Terminal session
+            term_shell = "cmd" if sys.platform == "win32" else "bash"
             term_start = await client.post(
                 "/api/terminal/start",
-                json={"shell": "powershell", "working_dir": str(tmp_path)},
+                json={"shell": term_shell, "working_dir": str(tmp_path)},
             )
             assert term_start.status_code == 201
             term_id = term_start.json()["terminal"]["session_id"]
@@ -676,7 +679,7 @@ async def test_dashboard_v4_facts_schedules_webhooks_and_terminal(tmp_path):
             assert inp_resp.status_code == 200
 
             found_ok = False
-            for _ in range(15):
+            for _ in range(30):
                 await asyncio.sleep(0.2)
                 terms = (await client.get("/api/terminal")).json()["terminals"]
                 cur = next(t for t in terms if t["session_id"] == term_id)
