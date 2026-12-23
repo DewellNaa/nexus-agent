@@ -1,6 +1,6 @@
 """NexusAgent: The Universal Heterogeneous Agent OS."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.core.orchestrator import NexusOrchestrator
