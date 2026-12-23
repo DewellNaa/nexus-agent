@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 
+from nexus_agent.config import CustomAgentConfig, load_nexus_config, read_env_file_key
 from nexus_agent.drivers.base import BaseAgentDriver
 from nexus_agent.drivers.cli_driver import CLIDriver
 from nexus_agent.models.envelope import AgentManifest
@@ -279,28 +280,95 @@ def create_opencode_driver(
     )
 
 
+def create_claude_driver(
+    agent_id: str = "claude",
+    executable: str | None = None,
+    working_dir: str | None = None,
+    model: str | None = None,
+    fallback_driver: BaseAgentDriver | None = None,
+) -> CLIDriver:
+    """Build a CLIDriver configured for Anthropic Claude Code (stream-json via stdin)."""
+    exe = _resolve_cmd("claude", executable)
+    model_flag = f" --model {model}" if model else ""
+    return CLIDriver(
+        manifest=AgentManifest(
+            agent_id=agent_id,
+            name="Anthropic Claude Code",
+            driver_type="cli",
+            capabilities=["code", "python", "refactor", "review", "analysis", "general"],
+        ),
+        command_template=(
+            f"{exe} -p --output-format stream-json --verbose --permission-mode bypassPermissions"
+            f"{model_flag}"
+        ),
+        working_dir=working_dir,
+        prompt_via_stdin=True,
+        parse_stream_json=True,
+        fallback_driver=fallback_driver,
+    )
+
+
+def create_codex_driver(
+    agent_id: str = "codex",
+    executable: str | None = None,
+    working_dir: str | None = None,
+    model: str | None = None,
+    fallback_driver: BaseAgentDriver | None = None,
+) -> CLIDriver:
+    """Build a CLIDriver configured for OpenAI Codex CLI (headless task-card mode)."""
+    exe = _resolve_cmd("codex", executable)
+    model_flag = f" -m {model}" if model else ""
+    return CLIDriver(
+        manifest=AgentManifest(
+            agent_id=agent_id,
+            name="OpenAI Codex CLI",
+            driver_type="cli",
+            capabilities=["code", "python", "refactor", "testing", "general"],
+        ),
+        command_template=f'{exe} exec --json --full-auto{model_flag} "Read and execute {{task_card}}"',
+        working_dir=working_dir,
+        task_card_mode=True,
+        task_card_filename="CODEX_TASK.md",
+        prompt_via_stdin=False,
+        parse_stream_json=True,
+        fallback_driver=fallback_driver,
+    )
+
+
+def create_driver_from_config(
+    agent_id: str,
+    cfg: CustomAgentConfig,
+    working_dir: str | None = None,
+    executable: str | None = None,
+    fallback_driver: BaseAgentDriver | None = None,
+) -> CLIDriver:
+    """Build a CLIDriver from a declarative ``[agents.<id>]`` configuration section."""
+    cmd_template = cfg.command_template
+    if "{exe}" in cmd_template:
+        resolved_exe = _resolve_cmd(cfg.executable or agent_id, executable)
+        cmd_template = cmd_template.replace("{exe}", resolved_exe)
+    return CLIDriver(
+        manifest=AgentManifest(
+            agent_id=agent_id,
+            name=cfg.label or agent_id,
+            driver_type="cli",
+            capabilities=list(cfg.capabilities),
+        ),
+        command_template=cmd_template,
+        working_dir=working_dir,
+        env=dict(cfg.env),
+        task_card_mode=cfg.task_card_mode,
+        task_card_filename=cfg.task_card_filename,
+        prompt_via_stdin=cfg.prompt_via_stdin,
+        parse_stream_json=cfg.parse_stream_json,
+        fallback_driver=fallback_driver,
+    )
+
+
 def _read_hermes_env_key(*keys: str) -> str | None:
     """Read the first matching non-empty key from ~/.gemini/config/hermes.env without mutating os.environ."""
     env_path = os.path.join(os.path.expanduser("~"), ".gemini", "config", "hermes.env")
-    if not os.path.isfile(env_path):
-        return None
-    wanted = {k.upper(): k for k in keys}
-    found: dict[str, str] = {}
-    with open(env_path, encoding="utf-8", errors="ignore") as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            ku = k.strip().upper()
-            if ku in wanted:
-                val = v.strip().strip('"').strip("'")
-                if val:
-                    found[ku] = val
-    for k in keys:
-        if k.upper() in found:
-            return found[k.upper()]
-    return None
+    return read_env_file_key(env_path, *keys)
 
 
 def create_qianwen_driver(
@@ -315,7 +383,20 @@ def create_qianwen_driver(
     model_flag = f" --model {model}" if model else ""
     env: dict[str, str] | None = None
     if not os.environ.get("DASHSCOPE_API_KEY") and not os.environ.get("QIANWEN_API_KEY"):
-        key = _read_hermes_env_key("DASHSCOPE_API_KEY", "QIANWEN_API_KEY", "QWEN_API_KEY")
+        env_file = os.environ.get("NEXUS_ENV_FILE")
+        if not env_file:
+            try:
+                env_file = load_nexus_config(working_dir=working_dir).defaults.env_file
+            except (OSError, ValueError):
+                env_file = None
+        key = read_env_file_key(
+            env_file,
+            "DASHSCOPE_API_KEY",
+            "QIANWEN_API_KEY",
+            "QWEN_API_KEY",
+        )
+        if not key:
+            key = _read_hermes_env_key("DASHSCOPE_API_KEY", "QIANWEN_API_KEY", "QWEN_API_KEY")
         if key:
             env = {"DASHSCOPE_API_KEY": key}
     return CLIDriver(

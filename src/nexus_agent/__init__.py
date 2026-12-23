@@ -10,6 +10,8 @@ from nexus_agent.drivers.cli_driver import CLIDriver
 from nexus_agent.drivers.http_driver import HTTPDriver
 from nexus_agent.drivers.presets import (
     create_autoclaw_driver,
+    create_claude_driver,
+    create_codex_driver,
     create_hermes_driver,
     create_qoder_driver,
     create_workbuddy_driver,
@@ -66,6 +68,8 @@ __all__ = [
     "WorkspaceDriver",
     "__version__",
     "create_autoclaw_driver",
+    "create_claude_driver",
+    "create_codex_driver",
     "create_hermes_driver",
     "create_qoder_driver",
     "create_workbuddy_driver",

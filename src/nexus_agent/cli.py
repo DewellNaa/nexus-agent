@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import inspect
 import os
 import shutil
 import sqlite3
@@ -12,6 +13,7 @@ import sys
 import uuid
 
 from nexus_agent import __version__
+from nexus_agent.config import load_nexus_config
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.core.orchestrator import NexusOrchestrator
 from nexus_agent.core.planner import NLPlanner
@@ -21,6 +23,9 @@ from nexus_agent.drivers.presets import (
     create_agy_driver,
     create_autoclaw2_driver,
     create_autoclaw_driver,
+    create_claude_driver,
+    create_codex_driver,
+    create_driver_from_config,
     create_gemini_driver,
     create_hermes_driver,
     create_opencode_driver,
@@ -85,9 +90,25 @@ def build_driver_preset(
     working_dir: str | None = None,
     artifact_dir: str | None = None,
     fallback_driver: BaseAgentDriver | None = None,
+    config_path: str | None = None,
+    model: str | None = None,
 ) -> CLIDriver:
-    """Construct a configured CLIDriver from a desktop preset name or custom command template."""
+    """Construct a configured CLIDriver from nexus.toml, a built-in preset, or a custom template."""
     target_id = agent_id or preset
+    config = load_nexus_config(working_dir=working_dir or os.getcwd(), config_path=config_path)
+
+    if preset in config.agents:
+        cfg = config.agents[preset]
+        driver = create_driver_from_config(
+            agent_id=target_id,
+            cfg=cfg,
+            working_dir=working_dir,
+            executable=executable,
+            fallback_driver=fallback_driver,
+        )
+        driver.artifact_dir = artifact_dir
+        return driver
+
     factories = {
         "agy": create_agy_driver,
         "zcode": create_zcode_driver,
@@ -99,14 +120,20 @@ def build_driver_preset(
         "opencode": create_opencode_driver,
         "qianwen": create_qianwen_driver,
         "gemini": create_gemini_driver,
+        "claude": create_claude_driver,
+        "codex": create_codex_driver,
     }
     if preset in factories:
-        driver = factories[preset](
-            agent_id=target_id,
-            executable=executable,
-            working_dir=working_dir,
-            fallback_driver=fallback_driver,
-        )
+        factory = factories[preset]
+        kwargs: dict[str, object] = {
+            "agent_id": target_id,
+            "executable": executable,
+            "working_dir": working_dir,
+            "fallback_driver": fallback_driver,
+        }
+        if model and "model" in inspect.signature(factory).parameters:
+            kwargs["model"] = model
+        driver = factory(**kwargs)
         driver.artifact_dir = artifact_dir
         return driver
 
@@ -121,7 +148,8 @@ def build_driver_preset(
             artifact_dir=artifact_dir,
         )
 
-    raise ValueError(f"Unsupported agent preset: '{preset}'")
+    available = ", ".join(sorted([*factories, "custom", *config.agents.keys()]))
+    raise ValueError(f"Unsupported agent preset: '{preset}'. Available presets: {available}")
 
 
 def _print_event(event: AgentEvent) -> None:
@@ -135,6 +163,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
             agent_id=f"{args.fallback}_fallback",
             working_dir=args.working_dir,
             artifact_dir=args.artifact_dir,
+            config_path=args.config,
         )
         if args.fallback
         else None
@@ -147,6 +176,8 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         working_dir=args.working_dir,
         artifact_dir=args.artifact_dir,
         fallback_driver=fallback,
+        config_path=args.config,
+        model=args.model,
     )
 
     sandbox = GitWorktreeSandbox(repo_dir=args.working_dir) if args.worktree else None
@@ -225,6 +256,8 @@ async def _cmd_resume(args: argparse.Namespace) -> int:
         command_template=args.cmd,
         working_dir=args.working_dir,
         artifact_dir=args.artifact_dir,
+        config_path=args.config,
+        model=args.model,
     )
     sandbox = GitWorktreeSandbox(repo_dir=args.working_dir) if args.worktree else None
     orch = NexusOrchestrator(
@@ -276,18 +309,20 @@ def main() -> None:
     run_parser.add_argument("objective", type=str, help="Task goal or prompt")
     run_parser.add_argument(
         "--agent",
-        choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini", "custom"],
+        type=str,
         default="hermes",
-        help="Agent driver preset or 'custom'",
+        help="Built-in preset, 'custom', or agent name declared in nexus.toml",
     )
     run_parser.add_argument("--cmd", type=str, default=None, help="Command template when --agent=custom")
     run_parser.add_argument("--exe", type=str, default=None, help="Explicit path to agent executable")
     run_parser.add_argument(
         "--fallback",
-        choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini"],
+        type=str,
         default=None,
         help="Optional fallback preset if primary fails",
     )
+    run_parser.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
+    run_parser.add_argument("--model", type=str, default=None, help="Model override for supported presets")
     run_parser.add_argument("--working-dir", type=str, default=os.getcwd(), help="Target repository or working directory")
     run_parser.add_argument("--artifact-dir", type=str, default=os.path.join(os.getcwd(), ".artifacts"))
     run_parser.add_argument("--db", type=str, default=None, help="SQLite ledger file path for persistence & audit")
@@ -306,10 +341,12 @@ def main() -> None:
     resume_parser.add_argument("--reject", type=str, default=None, help="Task ID to reject")
     resume_parser.add_argument("--comment", type=str, default=None, help="Approval/rejection note")
     resume_parser.add_argument("--verify-only", action="store_true", help="Only verify audit chain and show statuses")
-    resume_parser.add_argument("--agent", choices=["agy", "zcode", "workbuddy", "qoder", "autoclaw", "autoclaw2", "hermes", "opencode", "qianwen", "gemini", "custom"], default="custom")
+    resume_parser.add_argument("--agent", type=str, default="custom")
     resume_parser.add_argument("--agent-id", type=str, default=None)
     resume_parser.add_argument("--cmd", type=str, default=None)
     resume_parser.add_argument("--exe", type=str, default=None)
+    resume_parser.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
+    resume_parser.add_argument("--model", type=str, default=None, help="Model override for supported presets")
     resume_parser.add_argument("--working-dir", type=str, default=os.getcwd())
     resume_parser.add_argument("--artifact-dir", type=str, default=os.path.join(os.getcwd(), ".artifacts"))
     resume_parser.add_argument("--worktree", action="store_true")

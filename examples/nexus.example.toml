@@ -1,0 +1,35 @@
+# NexusAgent declarative agent registry (v0.7.0)
+# Copy to ~/.nexus-agent/agents.toml (global) or <project>/nexus.toml (project).
+# Built-in presets: agy, zcode, workbuddy, qoder, autoclaw, autoclaw2,
+#                   hermes, opencode, qianwen, gemini, claude, codex, custom
+# Placeholders in command_template: {goal}, {task_card}, {task_id}, {exe}
+
+[defaults]
+agent = "hermes"
+# fallback = "zcode"
+timeout_seconds = 180
+# env_file = ".env"   # optional KEY=VALUE file for API keys (never printed)
+
+# Override a built-in preset or add a brand-new agent by name.
+[agents.claude]
+label = "Claude Code (custom default model)"
+model = "claude-sonnet-4-5"
+capabilities = ["code", "python", "refactor", "review", "analysis", "general"]
+
+[agents.local_python]
+label = "Local Python Stub"
+executable = "python3"
+command_template = "{exe} -c \"print('HELLO {task_id}')\""
+capabilities = ["general", "testing"]
+prompt_via_stdin = false
+parse_stream_json = false
+
+# Example of a headless task-card CLI using {task_card} and {exe}:
+# [agents.my_coder]
+# label = "My Coding CLI"
+# executable = "my-coder"
+# command_template = "{exe} -p --auto \"Read and execute {task_card}\""
+# task_card_mode = true
+# task_card_filename = "MY_TASK.md"
+# parse_stream_json = true
+# capabilities = ["code", "refactor", "testing"]
