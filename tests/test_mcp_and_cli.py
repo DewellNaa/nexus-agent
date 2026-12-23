@@ -350,3 +350,16 @@ async def test_mcp_run_workflow_inline_two_step_dag():
     assert data["status"] == "completed"
     assert data["audit_valid"] is True
     assert set(data["tasks"]) == {"step1", "step2"}
+
+
+@pytest.mark.asyncio
+async def test_mcp_doctor_includes_config_agents_without_probe(tmp_path):
+    cfg = tmp_path / "custom_agents.toml"
+    cfg.write_text(
+        '[agents.mcp_cfg_agent]\nlabel = "MCP Config Agent"\ncommand_template = "{exe} --ok"\n',
+        encoding="utf-8",
+    )
+    result = await _call_tool("nexus_doctor", {"probe": False, "config_path": str(cfg)})
+    assert result["isError"] is False
+    data = _payload(result)
+    assert any(agent["name"] == "mcp_cfg_agent" for agent in data["agents"])

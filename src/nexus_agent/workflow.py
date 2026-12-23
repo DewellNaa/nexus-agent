@@ -101,10 +101,15 @@ def _detect_cycle(task_ids: list[str], edges: dict[str, list[str]]) -> list[str]
     return [] if processed == len(task_ids) else [tid for tid, deg in indegree.items() if deg > 0]
 
 
-def validate_workflow_spec(spec: WorkflowSpec, config_path: str | None = None) -> list[str]:
+def validate_workflow_spec(
+    spec: WorkflowSpec,
+    config_path: str | None = None,
+    working_dir: str | None = None,
+) -> list[str]:
     """Validate IDs, dependencies, DAG acyclicity, arena requirements, and agent resolution."""
     errors: list[str] = []
     agents_to_check: set[str] = set()
+    resolved_working_dir = spec.working_dir or working_dir
 
     if spec.mode == "arena":
         if not (spec.goal or "").strip():
@@ -141,7 +146,7 @@ def validate_workflow_spec(spec: WorkflowSpec, config_path: str | None = None) -
             build_driver_preset(
                 agent_name,
                 command_template=template,
-                working_dir=spec.working_dir,
+                working_dir=resolved_working_dir,
                 config_path=config_path,
             )
         except (ValueError, OSError) as exc:
@@ -193,11 +198,11 @@ async def execute_workflow(
     artifact_dir: str | None = None,
 ) -> dict[str, Any]:
     """Execute a DAG or Arena workflow and return a structured summary."""
-    errors = validate_workflow_spec(spec, config_path=config_path)
+    work_dir = os.path.abspath(spec.working_dir or working_dir or os.getcwd())
+    errors = validate_workflow_spec(spec, config_path=config_path, working_dir=work_dir)
     if errors:
         raise ValueError("Invalid workflow specification: " + "; ".join(errors))
 
-    work_dir = os.path.abspath(spec.working_dir or working_dir or os.getcwd())
     resolved_db = db_path or spec.db_path
     art_dir = artifact_dir or os.path.join(tempfile.gettempdir(), "nexus_workflow_artifacts")
     ledger_id = spec.ledger_id or f"wf_{spec.mode}_{str(uuid.uuid4())[:8]}"
@@ -365,5 +370,7 @@ async def execute_workflow(
         winner = next((r for r in rankings if r["gate_passed"]), None)
         summary["rankings"] = rankings
         summary["suggested_merge_command"] = winner["suggested_merge_command"] if winner else ""
+        if winner is not None:
+            summary["status"] = "completed"
 
     return summary

@@ -343,6 +343,8 @@ def create_driver_from_config(
     fallback_driver: BaseAgentDriver | None = None,
 ) -> CLIDriver:
     """Build a CLIDriver from a declarative ``[agents.<id>]`` configuration section."""
+    if not cfg.command_template:
+        raise ValueError(f"Custom agent '{agent_id}' requires 'command_template' in nexus.toml")
     cmd_template = cfg.command_template
     if "{exe}" in cmd_template:
         resolved_exe = _resolve_cmd(cfg.executable or agent_id, executable)
@@ -352,7 +354,7 @@ def create_driver_from_config(
             agent_id=agent_id,
             name=cfg.label or agent_id,
             driver_type="cli",
-            capabilities=list(cfg.capabilities),
+            capabilities=list(cfg.capabilities) if cfg.capabilities is not None else ["general"],
         ),
         command_template=cmd_template,
         working_dir=working_dir,

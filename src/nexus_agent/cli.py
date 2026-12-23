@@ -98,18 +98,6 @@ def build_driver_preset(
     target_id = agent_id or preset
     config = load_nexus_config(working_dir=working_dir or os.getcwd(), config_path=config_path)
 
-    if preset in config.agents:
-        cfg = config.agents[preset]
-        driver = create_driver_from_config(
-            agent_id=target_id,
-            cfg=cfg,
-            working_dir=working_dir,
-            executable=executable,
-            fallback_driver=fallback_driver,
-        )
-        driver.artifact_dir = artifact_dir
-        return driver
-
     factories = {
         "agy": create_agy_driver,
         "zcode": create_zcode_driver,
@@ -124,9 +112,44 @@ def build_driver_preset(
         "claude": create_claude_driver,
         "codex": create_codex_driver,
     }
+
+    if preset in config.agents:
+        cfg = config.agents[preset]
+        if cfg.command_template:
+            driver = create_driver_from_config(
+                agent_id=target_id,
+                cfg=cfg,
+                working_dir=working_dir,
+                executable=executable,
+                fallback_driver=fallback_driver,
+            )
+            driver.artifact_dir = artifact_dir
+            return driver
+        if preset in factories:
+            factory = factories[preset]
+            resolved_model = model or cfg.model
+            kwargs: dict[str, object] = {
+                "agent_id": target_id,
+                "executable": executable or cfg.executable,
+                "working_dir": working_dir,
+                "fallback_driver": fallback_driver,
+            }
+            if resolved_model and "model" in inspect.signature(factory).parameters:
+                kwargs["model"] = resolved_model
+            driver = factory(**kwargs)
+            if cfg.label:
+                driver.manifest.name = cfg.label
+            if cfg.capabilities is not None:
+                driver.manifest.capabilities = list(cfg.capabilities)
+            if cfg.env:
+                driver.env = {**driver.env, **cfg.env}
+            driver.artifact_dir = artifact_dir
+            return driver
+        raise ValueError(f"Custom agent '{preset}' requires 'command_template' in nexus.toml")
+
     if preset in factories:
         factory = factories[preset]
-        kwargs: dict[str, object] = {
+        kwargs = {
             "agent_id": target_id,
             "executable": executable,
             "working_dir": working_dir,
@@ -279,7 +302,8 @@ async def _cmd_workflow(args: argparse.Namespace) -> int:
     from nexus_agent.workflow import execute_workflow, load_workflow_spec, validate_workflow_spec
 
     spec = load_workflow_spec(args.file)
-    errors = validate_workflow_spec(spec, config_path=args.config)
+    wf_working_dir = getattr(args, "working_dir", None)
+    errors = validate_workflow_spec(spec, config_path=args.config, working_dir=wf_working_dir)
     if errors:
         print("Workflow validation FAILED:")
         for error in errors:
@@ -348,6 +372,12 @@ def main() -> None:
         help="Additional directory to scan for desktop/CLI agent wrappers",
     )
     doctor_parser.add_argument("--probe", action="store_true", help="Enable four-state deep probing")
+    doctor_parser.add_argument(
+        "--probe-timeout",
+        type=float,
+        default=8.0,
+        help="Per-CLI timeout in seconds when --probe is enabled (default 8.0)",
+    )
     doctor_parser.add_argument("--json", action="store_true", help="Output JSON diagnostic report")
     doctor_parser.add_argument("--config", type=str, default=None, help="Explicit nexus.toml configuration path")
 
@@ -457,6 +487,7 @@ def main() -> None:
                 extra_bin_dirs=args.bin_dir,
                 config_path=args.config,
                 probe=args.probe,
+                timeout_seconds=args.probe_timeout,
             )
         )
         if args.json:
@@ -471,7 +502,8 @@ def main() -> None:
             loc = item["path"] or "not found in PATH"
             extras = []
             if item.get("version"):
-                extras.append(f"v{item['version']}")
+                raw_ver = item["version"]
+                extras.append(f"v{raw_ver}" if raw_ver[0].isdigit() else raw_ver)
             if item.get("detail"):
                 extras.append(item["detail"])
             if item.get("hint"):

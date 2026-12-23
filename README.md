@@ -85,7 +85,7 @@ On Windows, you can also launch the web dashboard with `launch_board.bat` / `lau
   - `CLIDriver`: concurrent stdout/stderr pumping, NDJSON streaming parsers, safe `stdin` passthrough, Windows process-tree kill, false-exit-0 / 429 failover.
   - `presets`: `create_zcode_driver`, `create_workbuddy_driver`, `create_qoder_driver`, `create_autoclaw_driver`, `create_hermes_driver`, `create_opencode_driver`, `create_qianwen_driver`, `create_claude_driver`, `create_codex_driver`, `create_driver_from_config`.
   - `HTTPDriver` (loopback proxy-free), `WorkspaceDriver`, `Win32SilentDriver`.
-- **`nexus_agent.diagnostics`**: four-state (`ready` / `unconfigured` / `broken` / `missing`) CLI probing with Windows `.cmd` wrapper inspection, 3s version probe + process-tree kill, and secret-free config checks.
+- **`nexus_agent.diagnostics`**: four-state (`ready` / `unconfigured` / `broken` / `missing`) CLI probing with Windows `.cmd` wrapper inspection, concurrent version probing (default 8s timeout + process-tree kill), and secret-free config checks.
 - **`nexus_agent.workflow`**: declarative DAG / Arena `WorkflowSpec`, Kahn cycle validation, artifact-passing execution, and ranked Arena comparisons.
 - **`nexus_agent.core` / `skills` / `guardrails`**: runtime dynamic DAG expansion (`on_task_completed`), retries, upstream artifact SHA-256 checks, `BudgetCircuitBreaker`, and `PreFlightScanner`.
 - **`nexus_agent.dashboard` & `nexus_agent.ui`**: zero-dependency HTTP/SSE mission control board with shared blackboard (`facts`), model selectors, artifact previews, inline git diff review, schedules, webhooks, and terminal streaming.

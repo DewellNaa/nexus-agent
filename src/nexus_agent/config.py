@@ -15,16 +15,18 @@ else:
 
 
 class CustomAgentConfig(BaseModel):
-    """Declarative definition of a CLI agent driver.
+    """Declarative definition of a CLI agent driver or partial override of a built-in preset.
 
     ``command_template`` supports the ``{goal}``, ``{task_card}``, ``{task_id}``
-    and ``{exe}`` placeholders.
+    and ``{exe}`` placeholders. When omitted for a built-in preset name (e.g.
+    ``[agents.claude]``), only the specified fields (such as ``model`` or
+    ``executable``) override the built-in preset.
     """
 
     label: str = ""
     executable: str | None = None
-    command_template: str
-    capabilities: list[str] = Field(default_factory=lambda: ["general"])
+    command_template: str | None = None
+    capabilities: list[str] | None = None
     task_card_mode: bool = False
     task_card_filename: str = "TASK_CARD.md"
     prompt_via_stdin: bool = False

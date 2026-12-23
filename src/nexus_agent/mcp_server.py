@@ -11,11 +11,11 @@ import uuid
 from typing import Any
 
 from nexus_agent import __version__
-from nexus_agent.cli import build_driver_preset, discover_local_agents
+from nexus_agent.cli import build_driver_preset
 from nexus_agent.core.blackboard import ArtifactBlackboard
 from nexus_agent.core.orchestrator import NexusOrchestrator
 from nexus_agent.core.planner import NLPlanner
-from nexus_agent.mcp_jobs import _MCPJobRegistry
+from nexus_agent.mcp_jobs import MCPJob, _MCPJobRegistry
 from nexus_agent.models.envelope import AgentManifest, TaskEnvelope
 from nexus_agent.models.ledger import TaskLedger, TaskNode, TaskStatus
 from nexus_agent.sandbox.worktree import GitWorktreeSandbox
@@ -325,15 +325,16 @@ async def _job_status_payload(job: Any, tail_events: int = 20) -> dict[str, Any]
 
 async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "nexus_doctor":
+        from nexus_agent.diagnostics import discover_agents_with_probe
+
         extra = arguments.get("extra_bin_dirs") or []
         probe = bool(arguments.get("probe", False))
         config_path = arguments.get("config_path")
-        if probe:
-            from nexus_agent.diagnostics import discover_agents_with_probe
-
-            agents = await discover_agents_with_probe(extra_bin_dirs=extra, config_path=config_path, probe=True)
-        else:
-            agents = discover_local_agents(extra_bin_dirs=extra)
+        agents = await discover_agents_with_probe(
+            extra_bin_dirs=extra,
+            config_path=config_path,
+            probe=probe,
+        )
         return _tool_result(
             {
                 "version": __version__,
@@ -409,18 +410,23 @@ async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
     if name == "nexus_submit_task":
         job_id = f"job_{uuid.uuid4().hex[:10]}"
-        job = _JOBS.create(
+        pending_job = MCPJob(
             job_id=job_id,
             ledger_id="",
             task_id="",
             db_path=arguments.get("db_path"),
-            driver_params=arguments,
+            driver_params=dict(arguments),
         )
-        orch, node, ledger, _holder = _prepare_task_execution(arguments, event_listener=job.append_event)
-        job.ledger_id = ledger.ledger_id
-        job.task_id = node.task_id
-        job.orchestrator = orch
-        job.asyncio_task = asyncio.create_task(_run_job(job), name=f"nexus_mcp_{job_id}")
+        orch, node, ledger, _holder = _prepare_task_execution(
+            arguments, event_listener=pending_job.append_event
+        )
+        pending_job.ledger_id = ledger.ledger_id
+        pending_job.task_id = node.task_id
+        pending_job.orchestrator = orch
+        _JOBS.register(pending_job)
+        pending_job.asyncio_task = asyncio.create_task(
+            _run_job(pending_job), name=f"nexus_mcp_{job_id}"
+        )
         return _tool_result(
             {
                 "job_id": job_id,
@@ -475,6 +481,8 @@ async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 return _tool_result({"error": "Job not found"}, is_error=True)
             ledger = TaskLedger.load_from_db(str(db_path), str(ledger_id), recover_interrupted=False)
             target_id = str(arguments.get("task_id") or next(iter(ledger.tasks), ""))
+            if not target_id or target_id not in ledger.tasks:
+                return _tool_result({"error": f"Task '{target_id}' not found in ledger '{ledger_id}'"}, is_error=True)
             ledger.resume_task(target_id, approved=approved, comment=comment)
             return _tool_result({"ledger_id": str(ledger_id), "task_id": target_id, "status": ledger.tasks[target_id].status.value})
         target_id = str(arguments.get("task_id") or job.task_id)
@@ -516,16 +524,17 @@ async def _execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         else:
             return _tool_result({"error": "Either 'workflow_path' or 'workflow' is required"}, is_error=True)
         config_path = arguments.get("config_path")
-        errors = validate_workflow_spec(spec, config_path=config_path)
+        work_dir = arguments.get("working_dir")
+        errors = validate_workflow_spec(spec, config_path=config_path, working_dir=work_dir)
         if errors:
             return _tool_result({"error": "Invalid workflow specification", "details": errors}, is_error=True)
         summary = await execute_workflow(
             spec,
-            working_dir=arguments.get("working_dir"),
+            working_dir=work_dir,
             db_path=arguments.get("db_path"),
             config_path=config_path,
         )
-        return _tool_result(summary, is_error=summary["status"] != "completed")
+        return _tool_result(summary, is_error=summary["status"] not in ("completed", "waiting_approval"))
 
     return _tool_result({"error": f"Unknown tool: {name}"}, is_error=True)
 

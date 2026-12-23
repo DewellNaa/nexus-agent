@@ -192,6 +192,7 @@ async def test_arena_mode_retains_both_branches_and_ranks_by_gate(tmp_path):
         artifact_dir=str(tmp_path / "arena_arts"),
     )
     assert summary["audit_valid"] is True
+    assert summary["status"] == "completed"
     rankings = summary["rankings"]
     assert len(rankings) == 2
     assert rankings[0]["gate_passed"] is True
@@ -215,3 +216,29 @@ async def test_arena_mode_retains_both_branches_and_ranks_by_gate(tmp_path):
     branches = out_b.decode("utf-8", errors="replace")
     assert rankings[0]["branch"] in branches
     assert rankings[1]["branch"] in branches
+
+
+@pytest.mark.asyncio
+async def test_execute_workflow_resolves_project_nexus_toml_from_working_dir(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("NEXUS_CONFIG_PATH", raising=False)
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    _write_stub_config(project, {"proj_agent": f'"{sys.executable}" -c "print(\'PROJ_OK\')"'})
+
+    spec = WorkflowSpec(
+        name="proj_cfg_wf",
+        mode="dag",
+        tasks=[WorkflowTaskSpec(id="p1", agent="proj_agent", goal="Use project nexus.toml")],
+    )
+    summary = await execute_workflow(
+        spec,
+        working_dir=str(project),
+        artifact_dir=str(tmp_path / "proj_arts"),
+    )
+    assert summary["status"] == "completed"
+    assert summary["audit_valid"] is True

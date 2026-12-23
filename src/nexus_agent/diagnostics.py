@@ -12,6 +12,7 @@ import sqlite3
 import sys
 from typing import Any
 
+from nexus_agent import __version__
 from nexus_agent.cli import KNOWN_CLI_PROBES, discover_local_agents
 from nexus_agent.config import load_nexus_config
 
@@ -121,7 +122,7 @@ def _config_hint(entry: dict[str, str]) -> None:
 
 async def probe_agent_cli(
     entry: dict[str, str],
-    timeout_seconds: float = 3.0,
+    timeout_seconds: float = 8.0,
 ) -> dict[str, str]:
     """Probe a discovered CLI entry for wrapper health, version response, and config readiness."""
     result: dict[str, str] = dict(entry)
@@ -204,6 +205,7 @@ async def discover_agents_with_probe(
     config_path: str | None = None,
     working_dir: str | None = None,
     probe: bool = False,
+    timeout_seconds: float = 8.0,
 ) -> list[dict[str, str]]:
     """Discover known CLIs plus nexus.toml custom agents, optionally running deep probes."""
     entries = discover_local_agents(extra_bin_dirs=extra_bin_dirs)
@@ -239,14 +241,19 @@ async def discover_agents_with_probe(
 
     if not probe:
         return entries
-    return list(await asyncio.gather(*(probe_agent_cli(entry) for entry in entries)))
+    return list(
+        await asyncio.gather(
+            *(probe_agent_cli(entry, timeout_seconds=timeout_seconds) for entry in entries)
+        )
+    )
 
 
 def build_doctor_report(entries: list[dict[str, Any]]) -> dict[str, Any]:
     """Build a structured JSON-serializable doctor report."""
     return {
-        "version": sys.version.split()[0],
-        "python": sys.executable,
+        "version": __version__,
+        "python": sys.version.split()[0],
+        "python_executable": sys.executable,
         "sqlite": sqlite3.sqlite_version,
         "summary": {
             status: sum(1 for item in entries if item.get("status") == status)

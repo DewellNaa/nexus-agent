@@ -170,6 +170,11 @@ def test_doctor_json_cli_output_and_probe(tmp_path):
     )
     assert proc.returncode == 0
     report = json.loads(proc.stdout)
+    from nexus_agent import __version__
+
+    assert report["version"] == __version__
+    assert report["python"] == sys.version.split()[0]
+    assert report["python_executable"]
     assert "agents" in report
     assert "summary" in report
     assert isinstance(report["agents"], list)

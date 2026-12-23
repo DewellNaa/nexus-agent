@@ -182,3 +182,23 @@ def test_unknown_preset_error_lists_available(monkeypatch, tmp_path):
         build_driver_preset("does_not_exist", config_path=str(cfg_file))
     assert "claude" in str(exc_info.value)
     assert "codex" in str(exc_info.value)
+
+
+def test_builtin_preset_partial_override_and_example_toml(monkeypatch, tmp_path):
+    _isolate_home(monkeypatch, tmp_path)
+    example_toml = Path(__file__).resolve().parents[1] / "examples" / "nexus.example.toml"
+    cfg = load_nexus_config(working_dir=str(tmp_path), config_path=str(example_toml))
+    assert cfg.agents["claude"].model == "claude-sonnet-4-5"
+    assert cfg.agents["claude"].command_template is None
+
+    driver = build_driver_preset("claude", config_path=str(example_toml), working_dir=str(tmp_path))
+    assert driver.manifest.name == "Claude Code (custom default model)"
+    assert "--model claude-sonnet-4-5" in driver.command_template
+    assert driver.prompt_via_stdin is True
+    assert driver.parse_stream_json is True
+
+    # Non-builtin agent without command_template still fails cleanly
+    bad_cfg = tmp_path / "bad.toml"
+    bad_cfg.write_text('[agents.ghost_agent]\nlabel = "No template"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="command_template"):
+        build_driver_preset("ghost_agent", config_path=str(bad_cfg), working_dir=str(tmp_path))

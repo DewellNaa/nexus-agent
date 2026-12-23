@@ -67,6 +67,10 @@ class _MCPJobRegistry:
         self._jobs[job_id] = job
         return job
 
+    def register(self, job: MCPJob) -> MCPJob:
+        self._jobs[job.job_id] = job
+        return job
+
     def get(self, job_id: str) -> MCPJob | None:
         return self._jobs.get(job_id)
 
